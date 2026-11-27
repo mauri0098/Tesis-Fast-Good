@@ -34,6 +34,7 @@
   //         → se envía (→ 4). Después lo que lo hace posible: la heladera, los insumos y lo que se vende.
   const MENU_PANEL = [
     { ruta: 'pantallas/inicio/admin.html',                grupo: '',               icono: 'icono-menu-inicio',      nombre: 'Inicio' },
+    { ruta: 'pantallas/pedidos/cargarPedido.html',        grupo: 'Pedido',         icono: 'icono-menu-cargar-pedido', nombre: 'Cargar pedido' },  // los de WhatsApp o del local
     { ruta: 'pantallas/pedidos/ConsultarPedidos.html',    grupo: 'Pedido',         icono: 'icono-menu-pedidos',     nombre: 'Consultar Pedidos' },
     { ruta: 'pantallas/cocina/cocinero.html',             grupo: 'Pedido',         icono: 'icono-menu-cocina',      nombre: 'Tareas de Cocina' },
     { ruta: 'pantallas/armado/armadoPedidos.html',        grupo: 'Pedido',         icono: 'icono-menu-armado',      nombre: 'Armado de pedidos' },
@@ -58,6 +59,8 @@
     <svg class="menu-iconos" aria-hidden="true">
       <symbol id="icono-menu-inicio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"></path><path d="M5 10v10h5v-6h4v6h5V10"></path></symbol>
       <symbol id="icono-menu-pedidos" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"></rect><path d="M9 8h6M9 12h6M9 16h4"></path></symbol>
+      <!-- Cargar pedido: la bolsa con un + adentro (un pedido nuevo) -->
+      <symbol id="icono-menu-cargar-pedido" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-1.2 12H6.2z"></path><path d="M9 8V6.5a3 3 0 0 1 6 0V8"></path><path d="M12 11.5v5M9.5 14h5"></path></symbol>
       <symbol id="icono-menu-envios" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><rect x="2" y="6" width="12" height="10" rx="1"></rect><path d="M14 9h4l3 3.5V16h-7z"></path><circle cx="7" cy="17.5" r="1.8"></circle><circle cx="17" cy="17.5" r="1.8"></circle></symbol>
       <symbol id="icono-menu-armado" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h18l-2 11H5z"></path><path d="M8 9V6a4 4 0 0 1 8 0v3"></path><path d="M9 14l2 2 4-4"></path></symbol>
       <symbol id="icono-menu-cocina" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 13.9A4 4 0 0 1 7 6a5 5 0 0 1 10 0 4 4 0 0 1 1 7.9V20H6z"></path><path d="M6 17h12"></path></symbol>

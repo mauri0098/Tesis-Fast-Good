@@ -48,6 +48,7 @@ const { nombreDeUsuario, origenDeRenglonStock, armarMovimientos } = require('./b
 // Los MÓDULOS del MVC (backend/modulos/): cada uno trae sus rutas, controlador y modelo
 const rutasCombos = require('./backend/modulos/combos/rutas.combos');
 const rutasCatalogo = require('./backend/modulos/catalogo/rutas.catalogo');
+const rutasPedidos = require('./backend/modulos/pedidos/rutas.pedidos');   // (26/11) las 2 rutas del panel de Cargar pedido
 
 /* ======================================================
    INSUMOS DE LOS PEDIDOS (solo lo que cocina la cocina: cantidad − cantidad_de_heladera)
@@ -4553,6 +4554,7 @@ app.delete('/api/usuarios/:id', requireAuth, requireRol(6, 5), async (req, res) 
    Van ANTES de los archivos estáticos.
    ====================================================== */
 app.use(rutasCombos);   // las 7 rutas de la pantalla Combos (/api/combos...)
+app.use(rutasPedidos);  // (26/11) Cargar pedido: /api/panel/planes-con-combos y /api/panel/pedidos-combos
 app.use(rutasCatalogo); // las rutas de la web del cliente (/api/v1/planes y /api/v1/combos). (12/11) Las 6 viejas de /api/v1 se borraron
 
 /* ======================================================

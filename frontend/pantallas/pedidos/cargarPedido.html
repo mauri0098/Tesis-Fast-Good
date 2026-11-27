@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tesis - Cargar pedido</title>
+  <link rel="icon" href="/src/assets/img/logo.webp" type="image/webp"/>
+
+  <!-- Letra: Inter, la del panel -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="/compartido/global.css">
+  <link rel="stylesheet" href="/pantallas/pedidos/cargarPedido.css">
+</head>
+
+<body>
+<script src="/compartido/roles.js"></script>
+<script src="/compartido/guard.js"></script>
+<script src="/compartido/api.js"></script>
+<script src="/compartido/escape.js"></script>
+<script src="/compartido/adminSidebar.js"></script>
+<div class="admin-content">
+
+  <!-- Los dibujos de los íconos de esta pantalla: no se ven acá, cada uno se usa con <use href="#…"> -->
+  <svg class="iconos-pantalla" aria-hidden="true">
+    <symbol id="icono-buscar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"></circle><path d="M20 20l-4-4"></path></symbol>
+    <!-- el lápiz de "Personalizar" -->
+    <symbol id="icono-lapiz" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16v4z"></path><path d="M14 6l4 4"></path></symbol>
+  </svg>
+
+  <header>
+    <!-- "Pedido nuevo", o "Cambiando el pedido #081" cuando se cambian los platos de uno -->
+    <p id="numeroCargarPedido" class="ventana-numero">Pedido nuevo</p>
+    <div class="container-centrado">
+      <h1 id="tituloCargarPedido">Cargar pedido</h1>
+    </div>
+    <p class="bajada-pantalla">Para los pedidos de WhatsApp o del local: elegí el combo y los platos, y después los datos del cliente.</p>
+  </header>
+
+  <main class="page-container pagina-cargar-pedido">
+
+    <!-- "✓ Pedido #082 cargado": aparece arriba después de aceptar uno (la pantalla queda lista para el siguiente) -->
+    <p id="avisoPedidoCargado" class="aviso-pedido-cargado" role="status" hidden></p>
+
+    <!-- PASO 1 · LOS PLATOS: a la izquierda el combo y la lista; a la derecha "Tu pedido" (en el celu, una barra fija abajo).
+         Lo de adentro sale de global.css: standard-table grilla-fg, buscador-tabla, pestana-estado, campo.
+         Las listas (combos, platos, "Tu pedido") las llena cargarPedido.js -->
+    <section id="pasoPlatos" class="paso-platos" aria-label="Paso 1: los platos">
+      <div class="columna-platos">
+        <div class="barra-combo-pedido">
+          <label class="rotulo-combo" for="selectPlanPedido">Combo</label>
+          <select id="selectPlanPedido" class="campo campo-plan-pedido"></select>
+          <!-- Un botón por combo del plan: "10 viandas · $ 149.000" (el elegido lleva "activo") -->
+          <div id="tamaniosComboPedido" class="grupo-segmentos" role="group" aria-label="Tamaño del combo"></div>
+        </div>
+
+        <div class="barra-buscar-pedido">
+          <label class="buscador-tabla buscador-platos">
+            <svg class="icono-lupa" aria-hidden="true"><use href="#icono-buscar"></use></svg>
+            <input type="search" id="buscarPlatoPedido" placeholder="Buscar plato o código (ej: tarta, F3)" autocomplete="off" aria-label="Buscar plato o código">
+          </label>
+          <div id="filtrosPlatosPedido" class="grupo-segmentos" role="group" aria-label="Filtrar platos">
+            <button type="button" class="pestana-estado activo" data-filtro="todos">Todos <span id="cantidadTodosPedido" class="cantidad-pestana">0</span></button>
+            <button type="button" class="pestana-estado" data-filtro="con-stock">Con stock <span id="cantidadConStockPedido" class="cantidad-pestana">0</span></button>
+            <button type="button" class="pestana-estado" data-filtro="elegidos">Elegidos <span id="cantidadElegidosPedido" class="cantidad-pestana">0</span></button>
+          </div>
+        </div>
+
+        <!-- La lista: la grilla del panel (global.css) -->
+        <div class="table-wrapper tabla-platos-pedido">
+          <table class="standard-table grilla-fg lista-platos-pedido">
+            <thead>
+              <tr>
+                <th class="col-codigo-pedido">Código</th>
+                <th>Plato</th>
+                <th class="col-heladera-pedido">Heladera</th>
+                <th class="col-lapiz-pedido"><span class="solo-lectores">Personalizar</span></th>
+                <th class="col-accion-pedido"><span class="solo-lectores">Cantidad</span></th>
+              </tr>
+            </thead>
+            <tbody id="platosPedidoBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- "Tu pedido": en compu queda quieto a la derecha al bajar; en el celu es la barra de abajo -->
+      <aside id="resumenPedido" class="resumen-pedido" aria-label="Tu pedido">
+        <div class="contenido-resumen">
+          <h2 class="titulo-resumen">Tu pedido</h2>
+          <!-- Los combos ya agregados (cada uno con su ✕) y el que se arma ("6 de 10" y la barrita) -->
+          <div id="resumenCombosPedido"></div>
+          <button type="button" id="botonAgregarCombo" class="boton-agregar-combo" disabled>Agregar al pedido</button>
+        </div>
+        <div class="pie-resumen">
+          <div class="total-resumen"><span>Total</span><strong id="totalPedido">$ 0</strong></div>
+          <p id="faltaPedido" class="falta-pedido"></p>
+          <button type="button" id="botonContinuarPedido" class="boton-principal boton-continuar" disabled>Continuar: datos del cliente</button>
+        </div>
+      </aside>
+    </section>
+
+    <!-- PASO 2 · DATOS DEL CLIENTE: aparece en el mismo lugar al tocar "Continuar" (no es una ventana encima).
+         "Volver a los platos" vuelve al paso 1 sin perder nada -->
+    <section id="pasoDatosCliente" class="ventana paso-datos-cliente" aria-labelledby="tituloDatosCliente" hidden>
+      <div class="ventana-cabecera">
+        <div>
+          <p class="ventana-numero">Paso 2 de 2</p>
+          <h2 id="tituloDatosCliente" class="ventana-titulo">Datos del cliente</h2>
+        </div>
+      </div>
+
+      <div class="ventana-cuerpo">
+        <!-- Lo que se está pidiendo: "Keto x10 · 10 platos, con personalizados" y el total -->
+        <div id="resumenDatosCliente" class="resumen-datos-cliente"></div>
+
+        <h3 class="subtitulo-ventana">El cliente</h3>
+        <input type="text" id="nombreClientePedido" class="campo" placeholder="Nombre y apellido" maxlength="100" aria-label="Nombre y apellido">
+        <div class="fila-dos-campos">
+          <input type="tel" id="telefonoClientePedido" class="campo" placeholder="Teléfono" maxlength="30" aria-label="Teléfono">
+          <input type="email" id="mailClientePedido" class="campo" placeholder="Mail (opcional)" maxlength="100" aria-label="Mail (opcional)">
+        </div>
+
+        <h3 class="subtitulo-ventana">La entrega</h3>
+        <div class="grupo-segmentos grupo-entrega" role="group" aria-label="Cómo se entrega">
+          <button type="button" class="pestana-estado activo" data-entrega="Retiro en local">Retira en el local</button>
+          <button type="button" class="pestana-estado" data-entrega="Delivery">Delivery</button>
+        </div>
+        <!-- Solo con Delivery (el barrio no se usa: solo la dirección) -->
+        <div id="datosDeliveryPedido" hidden>
+          <input type="text" id="direccionClientePedido" class="campo" placeholder="Dirección" maxlength="200" aria-label="Dirección">
+        </div>
+        <div class="fila-dos-campos">
+          <label class="etiqueta">Fecha de entrega
+            <input type="date" id="fechaEntregaPedido" class="campo">
+          </label>
+          <label class="etiqueta">Pago
+            <select id="pagoPedidoNuevo" class="campo">
+              <option>Efectivo</option>
+              <option>Transferencia</option>
+              <option>Tarjeta Débito</option>
+              <option>Tarjeta Crédito</option>
+              <option>Mixto</option>
+            </select>
+          </label>
+        </div>
+        <!-- Por qué esa fecha: gris, o rosa (por-personalizados) cuando el pedido tiene personalizados -->
+        <p id="textoFechaPedido" class="texto-fecha-entrega"></p>
+        <textarea id="notaPedidoNuevo" class="campo campo-nota" placeholder="Nota (opcional)" maxlength="500" aria-label="Nota (opcional)"></textarea>
+      </div>
+
+      <div class="ventana-pie pie-datos-pedido">
+        <!-- "Falta el teléfono", o el error del servidor en rojo (error-pie) -->
+        <p id="avisoDatosPedido" class="aviso-pie-pedido"></p>
+        <button type="button" class="boton-secundario" data-accion="volver-a-platos">Volver a los platos</button>
+        <button type="button" id="botonAceptarPedido" class="boton-principal" disabled>Aceptar pedido</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- AVISO: salir de la pantalla con platos cargados (el único aviso que se abre encima) -->
+  <div id="ventanaSalirSinGuardar" class="modal-fondo" hidden>
+    <div class="ventana ventana-aviso-pedido" role="alertdialog" aria-modal="true" aria-labelledby="tituloSalirSinGuardar">
+      <div class="ventana-cabecera">
+        <h2 id="tituloSalirSinGuardar" class="ventana-titulo">¿Salir sin guardar?</h2>
+      </div>
+      <div class="ventana-cuerpo">
+        <p class="texto-aviso-pedido">Los platos que cargaste se pierden.</p>
+      </div>
+      <div class="ventana-pie">
+        <button type="button" class="boton-secundario" data-accion="seguir-cargando">Seguir cargando</button>
+        <button type="button" id="botonSalirSinGuardar" class="boton-peligro">Salir</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/compartido/global.js"></script>
+  <script src="/compartido/fechas.js"></script>
+  <script src="/pantallas/pedidos/cargarPedido.js"></script>
+
+</div> <!-- /.admin-content -->
+<script>
+  // Muestra el body apenas están el HTML y el CSS; a los 2 s se muestra igual, como respaldo
+  document.addEventListener('DOMContentLoaded', () => document.body.classList.add('cargada'));
+  setTimeout(() => document.body.classList.add('cargada'), 2000);
+</script>
+</body>
+
+</html>

@@ -1,0 +1,581 @@
+/* ===================================================================================
+   cargarPedido.css — La pantalla "Cargar pedido" (cargarPedido.html, en el menú: grupo Pedido).
+   Paso 1 los platos, paso 2 los datos del cliente, y el aviso "¿Salir sin guardar?". Solo la usa esta pantalla.
+   Va por ADENTRO del global: las ventanas, la grilla, los casilleros, los botones, las pestañas, los recuadros
+   y el fondo oscuro del aviso (.modal-fondo) salen de global.css.
+   Acá va SOLO lo que el global no tiene: las dos columnas, "Tu pedido", el "Agregar" chico y el contador,
+   el lápiz y el renglón rosa de personalizar.
+   Orden: PERILLAS · CARGAR PEDIDO · TU PEDIDO · DATOS DEL CLIENTE · AVISO · CELULAR
+   =================================================================================== */
+
+
+/* PERILLAS (los rosas no están en global.css: se definen una sola vez acá) */
+:root {
+    --rosa-texto: #a3174f;        /* la letra de lo personalizado */
+    --rosa-fondo: #fdf1f6;        /* el fondo rosa suave (el renglón de personalizar, el lápiz al pasar el mouse) */
+    --rosa-linea: #f6dbe7;        /* la línea de abajo del renglón de personalizar */
+    --rosa-borde: #f0b8cf;        /* el borde del contador de un personalizado */
+    --rosa-boton: #d6336c;        /* el botón "Agregar" del personalizado */
+    --fondo-elegido: #f3f9f4;     /* un plato ya elegido en la lista */
+    --fondo-resumen: #fafbfa;     /* la columna "Tu pedido" */
+    --fondo-recuadro-gris: #f6f8f6;  /* el recuadro gris clarito del resumen de los datos */
+    --ancho-resumen: 340px;       /* el ancho de la columna "Tu pedido" en compu */
+    --alto-contador: 32px;        /* el alto del "Agregar" y del − 2 + de la lista */
+}
+
+
+/* CARGAR PEDIDO */
+
+/* "✓ Pedido #082 cargado": verde suave, arriba de todo, después de aceptar un pedido */
+.aviso-pedido-cargado {
+    margin: 0 0 16px;
+    padding: 12px 16px;
+    border-radius: var(--radio-tarjeta);
+    background: var(--verde-suave);
+    color: var(--verde-hondo);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+/* Lo que solo leen los lectores de pantalla (el título de las columnas sin texto) */
+.solo-lectores {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+
+/* El lugar de los dibujos de los íconos (lupa y lápiz): no se ve ni ocupa lugar (igual que en las otras pantallas) */
+.iconos-pantalla {
+    position: absolute;
+    width: 0;
+    height: 0;
+}
+
+/* Paso 1: a la izquierda los platos (lo que sobre) y a la derecha "Tu pedido" (340 px).
+   Baja la página entera; "Tu pedido" queda quieto a la derecha (ver TU PEDIDO) */
+.paso-platos {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--ancho-resumen);
+    align-items: start;
+    gap: 20px;
+}
+/* Los pasos arrancan con el atributo hidden: sin esto, el display de arriba les gana y se verían siempre */
+.paso-platos[hidden],
+.paso-datos-cliente[hidden] { display: none; }
+
+.columna-platos {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+/* Fila del combo: "Combo", el plan y los tamaños */
+.barra-combo-pedido,
+.barra-buscar-pedido {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+.rotulo-combo {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--texto-apagado);
+}
+.campo-plan-pedido {
+    width: 200px;
+    min-height: 38px;
+}
+
+/* El grupo pegado (tamaños, Todos / Con stock / Elegidos, Retira / Delivery): las pestañas del global en una
+   cajita gris. La elegida (.activo) queda blanca con sombra suave */
+.grupo-segmentos {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--fondo-pestana-elegida);
+}
+.grupo-segmentos .pestana-estado { height: 32px; }
+.grupo-segmentos .pestana-estado.activo {
+    background: var(--blanco);
+    box-shadow: 0 1px 3px rgb(17 26 20 / .12);
+}
+
+/* El buscador del global, más ancho */
+.buscador-platos {
+    flex: 1 1 320px;
+    width: auto;
+    height: 40px;
+}
+
+/* La lista de platos: la grilla del global (.standard-table .grilla-fg), a todo el ancho */
+.lista-platos-pedido { width: 100%; }
+.lista-platos-pedido td { height: 48px; }
+.col-codigo-pedido { width: 64px; }
+.col-heladera-pedido { width: 140px; }
+.col-lapiz-pedido { width: 48px; }
+.col-accion-pedido { width: 132px; text-align: right; }
+.celda-accion-plato { text-align: right; }
+.nombre-plato-pedido {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+/* "Quedan 9" gris · menos de 5 en verde · sin stock en rojo */
+.heladera-plato {
+    font-size: 13px;
+    color: var(--texto-apagado);
+}
+.heladera-plato.quedan-pocas { color: var(--verde-texto); font-weight: 600; }
+.heladera-plato.sin-stock { color: var(--rojo); font-weight: 600; }
+
+/* Un plato ya elegido: fondo verde muy clarito · sin stock: el nombre en gris */
+.renglon-plato-pedido.renglon-elegido > td { background: var(--fondo-elegido); }
+.renglon-plato-pedido.renglon-sin-stock .nombre-plato-pedido { color: var(--texto-suave); }
+
+/* "Agregar": chico, blanco con borde verde */
+.boton-agregar-plato {
+    height: var(--alto-contador);
+    padding: 0 16px;
+    border: 1.5px solid var(--verde-principal);
+    border-radius: var(--radio-pastilla);
+    background: var(--blanco);
+    color: var(--verde-principal);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.boton-agregar-plato:hover { background: var(--verde-suave); }
+.boton-agregar-plato:disabled {
+    border-color: var(--borde-gris);
+    background: var(--blanco);
+    color: var(--texto-suave);
+    cursor: not-allowed;
+}
+
+/* El contador − 2 +: verde en la lista, claro en "Tu pedido" y rosa en los personalizados */
+.contador-plato {
+    display: inline-flex;
+    align-items: center;
+    height: var(--alto-contador);
+    border-radius: var(--radio-pastilla);
+    background: var(--verde-principal);
+    color: var(--blanco);
+}
+.contador-plato button {
+    width: 30px;
+    height: 100%;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.contador-plato button:disabled { opacity: .4; cursor: not-allowed; }
+.numero-contador {
+    min-width: 22px;
+    text-align: center;
+    font-size: 14px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+.contador-claro {
+    height: 28px;
+    background: var(--blanco);
+    color: var(--texto);
+    box-shadow: inset 0 0 0 1.5px var(--borde-gris);
+}
+.contador-claro button { width: 26px; font-size: 15px; }
+.contador-rosa {
+    color: var(--rosa-texto);
+    box-shadow: inset 0 0 0 1.5px var(--rosa-borde);
+}
+
+/* El lápiz de personalizar: redondo, rosa, sin fondo */
+.boton-personalizar-plato {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: var(--radio-pastilla);
+    background: none;
+    color: var(--rosa-texto);
+    cursor: pointer;
+}
+.boton-personalizar-plato svg { width: 17px; height: 17px; }
+.boton-personalizar-plato:hover { background: var(--rosa-fondo); }
+.boton-personalizar-plato:disabled { opacity: .35; cursor: not-allowed; }
+
+/* El renglón rosa que se abre debajo del plato: el casillero y "Agregar" */
+.renglon-personalizar > td {
+    background: var(--rosa-fondo);
+    border-bottom: 1px solid var(--rosa-linea);
+}
+.caja-personalizar {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.campo-personalizar {
+    flex: 1;
+    min-height: 34px;
+    max-width: 420px;
+}
+.boton-agregar-personalizado {
+    height: 34px;
+    padding: 0 16px;
+    border: 0;
+    border-radius: var(--radio-pastilla);
+    background: var(--rosa-boton);
+    color: var(--blanco);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.boton-agregar-personalizado:disabled { opacity: .45; cursor: not-allowed; }
+
+/* "No hay platos con…" */
+.sin-resultados-platos {
+    padding: 28px 0;
+    text-align: center;
+    color: var(--texto-apagado);
+}
+
+
+/* TU PEDIDO (la columna de la derecha) */
+
+/* Una tarjeta que queda quieta a 16 px de arriba mientras se baja por la lista.
+   Si tiene muchos platos, se mueve por adentro (no pasa el alto de la pantalla) */
+.resumen-pedido {
+    position: sticky;
+    top: 16px;
+    max-height: calc(100vh - 32px);
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--linea-tabla);
+    border-radius: var(--radio-tarjeta);
+    background: var(--fondo-resumen);
+    overflow: hidden;
+}
+.contenido-resumen {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 20px;
+}
+.titulo-resumen {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 800;
+    color: var(--texto);
+}
+
+/* El avance del combo que se arma: "Keto x10 · 6 de 10" y la barrita */
+.avance-combo {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    margin-top: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--borde-gris);
+    border-radius: var(--radio-tarjeta);
+    background: var(--blanco);
+    font: inherit;
+    text-align: left;
+}
+.avance-combo.combo-armandose { box-shadow: inset 0 0 0 2px var(--verde-principal); border-color: transparent; }
+.cabecera-avance {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--texto);
+}
+.cuenta-avance { color: var(--naranja-texto); }
+.avance-combo.combo-completo .cuenta-avance { color: var(--verde-texto); }
+
+/* La barrita: un <progress> (el número va en value/max, sin estilos sueltos) */
+.barra-avance {
+    width: 100%;
+    height: 6px;
+    border: 0;
+    border-radius: var(--radio-pastilla);
+    background: var(--linea-suave);
+    overflow: hidden;
+    appearance: none;
+}
+.barra-avance::-webkit-progress-bar { background: var(--linea-suave); border-radius: var(--radio-pastilla); }
+.barra-avance::-webkit-progress-value { background: var(--verde-principal); border-radius: var(--radio-pastilla); }
+.barra-avance::-moz-progress-bar { background: var(--verde-principal); border-radius: var(--radio-pastilla); }
+
+/* Un renglón por plato elegido: el nombre y el contador claro */
+.item-resumen {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--linea-suave);
+    font-size: 14px;
+}
+.nombre-item { min-width: 0; }
+.item-personalizado .nombre-item { color: var(--rosa-texto); font-weight: 600; }
+.texto-personalizado {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--rosa-texto);
+}
+
+/* Los platos de un combo agregado, en una línea gris: "3 × Hamburguesa, 1 × Tarta (sin sal)" */
+.texto-platos-combo {
+    display: block;
+    margin-top: 2px;
+    font-size: 12.5px;
+    color: var(--texto-suave);
+}
+
+/* La ✕ de un combo agregado (lo saca de Tu pedido) */
+.boton-quitar-combo {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: var(--radio-pastilla);
+    background: transparent;
+    color: var(--texto-suave);
+    font: inherit;
+    font-size: 15px;
+    cursor: pointer;
+}
+.boton-quitar-combo:hover { background: var(--linea-suave); color: var(--rojo-texto); }
+
+/* La ✕ chiquita al lado de los personalizados de un plato (saca el último) */
+.boton-sacar-personalizado {
+    margin-left: 4px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radio-pastilla);
+    background: var(--rosa-fondo);
+    color: var(--rosa-texto);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.boton-sacar-personalizado:hover { background: var(--rosa-linea); }
+
+/* "Agregar al pedido": chico, borde gris y letra verde (apagado hasta que el combo está completo) */
+.boton-agregar-combo {
+    align-self: flex-start;
+    height: 36px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--radio-pastilla);
+    background: var(--blanco);
+    color: var(--verde-principal);
+    box-shadow: inset 0 0 0 1.5px var(--borde-gris);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.boton-agregar-combo:hover { box-shadow: inset 0 0 0 1.5px var(--verde-principal); }
+.boton-agregar-combo:disabled { color: var(--texto-suave); box-shadow: inset 0 0 0 1.5px var(--linea-suave); cursor: not-allowed; }
+
+.resumen-vacio {
+    margin: 24px 0;
+    text-align: center;
+    font-size: 13px;
+    color: var(--texto-apagado);
+}
+
+/* Abajo, fijo: el total, lo que falta y "Continuar" */
+.pie-resumen {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px 20px 18px;
+    border-top: 1px solid var(--linea-suave);
+}
+.total-resumen {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    color: var(--texto-apagado);
+}
+.total-resumen strong {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--texto);
+}
+.falta-pedido {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--naranja-texto);
+}
+.boton-continuar { width: 100%; min-height: 48px; }
+
+
+/* DATOS DEL CLIENTE */
+
+/* Paso 2: la caja blanca del global (.ventana), centrada en la página. No se abre encima de nada */
+.paso-datos-cliente {
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+}
+
+/* El resumen de arriba: gris clarito, "Keto x10 · 10 platos" y el total */
+.resumen-datos-cliente {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: var(--radio-tarjeta);
+    background: var(--fondo-recuadro-gris);
+    font-size: 14px;
+    color: var(--texto-gris);
+}
+.resumen-datos-cliente strong { color: var(--texto); }
+
+/* "El cliente", "La entrega", "Los platos": los subtítulos de adentro */
+.subtitulo-ventana {
+    margin: 4px 0 0;
+    font-size: 15px;
+    font-weight: 800;
+    color: var(--texto);
+}
+
+/* Dos casilleros lado a lado (teléfono y mail, dirección y barrio, fecha y pago) */
+.fila-dos-campos {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+/* Dirección y barrio arrancan con hidden (solo van con Delivery): sin esto, el display: grid les gana */
+.fila-dos-campos[hidden] { display: none; }
+
+/* Retira / Delivery: el grupo pegado, a todo el ancho */
+.grupo-entrega { display: grid; grid-template-columns: 1fr 1fr; }
+.grupo-entrega .pestana-estado {
+    height: 40px;
+    justify-content: center;
+    font-size: 14px;
+}
+
+/* Por qué esa fecha: gris, o rosa si es por los personalizados */
+.texto-fecha-entrega {
+    margin: -4px 0 0;
+    font-size: 12px;
+    color: var(--texto-apagado);
+}
+.texto-fecha-entrega.por-personalizados { color: var(--rosa-texto); font-weight: 600; }
+
+.campo-nota {
+    min-height: 64px;
+    padding-top: 10px;
+    resize: vertical;
+}
+
+/* El pie: lo que falta (o el error) a la izquierda y los botones a la derecha */
+.pie-datos-pedido { align-items: center; }
+.aviso-pie-pedido {
+    margin: 0 auto 0 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--naranja-texto);
+}
+.aviso-pie-pedido.error-pie { color: var(--rojo); }
+
+
+/* AVISO "¿Salir sin guardar?" (sobre el fondo oscuro del global, .modal-fondo) */
+
+.ventana-aviso-pedido { width: 100%; max-width: 380px; }
+.texto-aviso-pedido {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--texto-gris);
+}
+
+
+/* CELULAR */
+
+@media (max-width: 767px) {
+    /* Paso 1 en una sola columna: arriba los platos y "Tu pedido" como barra fija pegada abajo de la pantalla.
+       La página deja 150 px libres abajo para que la barra no tape el último plato */
+    .pagina-cargar-pedido { padding-bottom: 150px; }
+    .paso-platos { grid-template-columns: minmax(0, 1fr); }
+    .campo-plan-pedido { width: 100%; }
+    .barra-combo-pedido .grupo-segmentos,
+    .barra-buscar-pedido .grupo-segmentos { width: 100%; }
+    .resumen-pedido {
+        position: fixed;
+        top: auto;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 50;
+        max-height: 80vh;
+        border: 0;
+        border-top: 1px solid var(--linea-suave);
+        border-radius: var(--radio-ventana) var(--radio-ventana) 0 0;
+        box-shadow: 0 -6px 20px rgb(17 26 20 / .10);
+    }
+    .contenido-resumen { display: none; }
+    .resumen-pedido.resumen-abierto .contenido-resumen { display: flex; max-height: 55vh; }
+    .pie-resumen { padding: 10px 14px 14px; }
+
+    /* En la lista se esconde "Heladera": el stock va chico debajo del nombre */
+    .col-heladera-pedido,
+    .lista-platos-pedido .celda-heladera { display: none; }
+    .stock-celu {
+        display: block;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--texto-apagado);
+    }
+
+    /* Todo lo que se toca, mínimo 40 px */
+    .grupo-segmentos .pestana-estado,
+    .boton-agregar-plato,
+    .contador-plato,
+    .boton-personalizar-plato { height: 40px; min-height: 40px; }
+    .boton-personalizar-plato { width: 40px; }
+    /* La lista de platos usa todo el ancho: menos borde a los costados y columnas más angostas */
+    .tabla-platos-pedido { padding-left: 6px; padding-right: 6px; }
+    .lista-platos-pedido { table-layout: auto; }
+    /* Menos aire adentro de cada casilla (el global les pone 12 px a cada lado) */
+    .admin-content .lista-platos-pedido th,
+    .admin-content .lista-platos-pedido td { padding-left: 5px; padding-right: 5px; }
+    .col-codigo-pedido { width: 44px; padding-right: 8px; }
+    .col-lapiz-pedido { width: 40px; }
+    .col-accion-pedido { width: 112px; }
+    .fila-dos-campos { grid-template-columns: 1fr; }
+
+    /* El total de arriba de "Datos del cliente" no se parte en dos renglones */
+    .resumen-datos-cliente > :last-child { white-space: nowrap; }
+}
+
+/* En compu, el stock chico de debajo del nombre no se ve (está su columna) */
+@media (min-width: 768px) {
+    .stock-celu { display: none; }
+}

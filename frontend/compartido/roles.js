@@ -30,6 +30,7 @@ var FG_ROLES = (function () {
   var PANTALLAS = [
     { ruta: 'pantallas/inicio/admin.html',                   menu: '🏠 Inicio',               roles: [6, 5] },          // Reportes
     { ruta: 'pantallas/pedidos/ConsultarPedidos.html',  menu: '🧾 Consultar Pedidos',    roles: [6, 5, 1] },
+    { ruta: 'pantallas/pedidos/cargarPedido.html',      menu: '➕ Cargar pedido',        roles: [6, 5, 1] },       // los mismos de Consultar Pedidos (está en el menú, grupo Pedido)
     { ruta: 'pantallas/cocina/cocinero.html',          menu: '🥗 Tareas de Cocina',     roles: [2, 6, 5, 1] },    // 6, 5 y 1 solo para ver
     { ruta: 'pantallas/stock/stock.html',   menu: '📦 Gestión de Stock',     roles: [6, 5, 1] },
     { ruta: 'pantallas/heladera/heladera.html',          menu: '🍳 Producción',           roles: [6, 5, 1, 2] },
