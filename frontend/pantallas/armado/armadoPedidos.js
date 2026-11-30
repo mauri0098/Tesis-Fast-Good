@@ -13,26 +13,28 @@
 //   renderizarPedidos  → el filtro, los contadores, la barra de avance y las tarjetas (05/11: de a 20 pedidos por página)
 //   armarTarjeta       → el HTML de la tarjeta de un pedido (por armar, falta cocinar o armado)
 //   estadoDelPie       → (26/10) "4 de 5 viandas en la bandeja" y si se puede tocar "✓ Pedido armado" (tarjeta y lista)
-//   renglonesDeLista   → (26/10) los renglones de varios pedidos en una sola lista (para la lista y la planilla)
-//   armarLista         → (26/10) la vista "Lista": una tabla con una fila por renglón de vianda
+//   renglonesDeLista   → (26/10) los renglones de varios pedidos en una sola lista (para la planilla)
+//   armarLista         → (26/10) la vista "Lista": una tabla con una fila por pedido (30/11; los platos, en "Detalles")
 //   tildarVianda       → tilda o destilda un renglón y vuelve a dibujar (lo tildado es uno solo para las dos vistas)
 //   elegirVista        → (26/10) tarjetas o lista; se guarda en el navegador (en el celu, siempre tarjetas)
 //   exportarPlanilla   → (26/10) descarga la lista del filtro elegido como planilla para Excel (CSV)
 //   abrirVentana       → abre la ventana de la pantalla con lo que se le pase (cerrarVentana la cierra)
 //   abrirDatosCliente  → la ventana "Datos del cliente"
+//   abrirDetallePedido → (30/11) la ventana "Detalles" de la lista: los platos de un pedido con sus tildes
 //   pedirConfirmacion  → la ventana "¿Armaste el pedido #081?" (Confirmar / Cancelar)
 //   marcarArmado       → guarda la marca en el servidor (05/11: y el pedido pasa de 6 "Por armar" a 3 "Listo para Entregar")
-//   imprimirEtiqueta   → arma la etiqueta de la bandeja y abre la impresión
+//   imprimirEtiqueta   → "Imprimir pedido completo": la etiqueta de la bandeja y abre la impresión
+//   imprimirEtiquetasViandas → (30/11) "Imprimir por vianda": una etiqueta chiquita por cada vianda (con el N° de pedido)
 //   mostrarAviso       → el cartelito flotante ("✓ Pedido #081 armado" o un error)
-// Son 17 (más cerrarVentana) porque cada una es una acción distinta de la pantalla; prepararPedido, estadoDelPie y
-// renglonesDeLista van aparte porque los usan dos partes cada una (tarjeta y lista, lista y planilla).
+// Son 19 (más cerrarVentana) porque cada una es una acción distinta de la pantalla; prepararPedido y estadoDelPie
+// van aparte porque las usan varias partes (tarjeta, lista y la ventana "Detalles").
 // ============================================================================
 
 // ── Lo que recuerda la pantalla ──────────────────────────────────────────────
 let fechaElegida = '';             // el día que se está mirando, 'AAAA-MM-DD'
 let textoDiaElegido = '';          // ese día, para leer. Ej: "jueves 29/10"
 let hoyISO = '';                   // hoy en Argentina, 'AAAA-MM-DD'
-let filtroElegido = 'por_armar';   // por_armar | falta_cocinar | armados | todos
+let filtroElegido = 'por_armar';   // por_armar | armados (30/11: los únicos 2 filtros)
 let pedidosDelDia = [];            // los pedidos del día, ya preparados (prepararPedido)
 let ultimaRespuesta = '';          // lo último que mandó el servidor, como texto (si la recarga trae lo mismo, no se redibuja)
 let elementoAntesDeLaVentana = null;  // lo que tenía el foco antes de abrir una ventana (vuelve ahí al cerrarla)
@@ -254,14 +256,9 @@ function renderizarPedidos(mantenerPagina) {
     viandasDelDia = viandasDelDia + pedido.totalViandas;
   });
 
-  // 2. Los contadores. "Falta cocinar" se ve (y va en amarillo) solo si hay alguno
+  // 2. Los contadores (30/11: solo quedan los filtros "Por armar" y "Armados")
   document.getElementById('contadorPorArmar').textContent = '· ' + cuantos.por_armar;
-  document.getElementById('contadorFaltaCocinar').textContent = '· ' + cuantos.falta_cocinar;
   document.getElementById('contadorArmados').textContent = '· ' + cuantos.armados;
-  document.getElementById('contadorTodos').textContent = '· ' + cuantos.todos;
-  const hayFaltaCocinar = cuantos.falta_cocinar > 0;
-  document.getElementById('contadorFaltaCocinar').hidden = !hayFaltaCocinar;
-  document.querySelector('[data-filtro="falta_cocinar"]').classList.toggle('filtro-armado--alerta', hayFaltaCocinar);
 
   // 3. El avance: "1 de 4 pedidos armados", "30 viandas en total" y la barra (con lo que lee el lector de pantalla)
   const porcentaje = cuantos.todos > 0 ? Math.round(cuantos.armados * 100 / cuantos.todos) : 0;
@@ -415,7 +412,8 @@ function armarTarjeta(pedido) {
       <div class="tarjeta-pedido-pie">
         <span class="pie-estado">${pie.texto}</span>
         <div class="pie-acciones">
-          <button type="button" class="boton-secundario" data-accion="imprimir">Imprimir etiqueta</button>
+          <button type="button" class="boton-secundario" data-accion="imprimir">Imprimir pedido completo</button>
+          <button type="button" class="boton-secundario" data-accion="imprimir-viandas">Imprimir por vianda</button>
           <button type="button" class="boton-principal" data-accion="armar"${pie.apagado}>${pie.boton}</button>
         </div>
       </div>
@@ -459,7 +457,7 @@ function estadoDelPie(pedido) {
 // ENTRADA: pedidos (de prepararPedido)
 // SALIDA:  [{ pedido, renglon, esPrimero, esUltimo }] — los del mismo pedido van juntos (primero heladera, después cocina)
 // Ej: #081 (4 berenjenas + 1 canelones) y #083 (6 + 4) → 4 renglones: #081 primero, #081 último, #083 primero, #083 último
-// La usan la lista (una fila por renglón) y la planilla (una línea por renglón).
+// La usa la planilla (una línea por renglón). (30/11: la lista ya no: va una fila por pedido)
 // ─────────────────────────────────────────────────────────────────────────────
 function renglonesDeLista(pedidos) {
   let renglones = [];
@@ -477,83 +475,58 @@ function renglonesDeLista(pedidos) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// armarLista → la vista "Lista": una tabla con una fila POR RENGLÓN de vianda
+// armarLista → la vista "Lista": una tabla con una fila POR PEDIDO (30/11: antes era una por plato y el número se repetía)
 // ENTRADA: pedidos (los del filtro elegido)
 // SALIDA:  el HTML de la tabla (texto). Todo lo que viene de la base pasa por escHtml.
-// Ej: #081 → 2 filas: [ ] #081 · Luquitas · Delivery · Av. Colón · 4 · F2 · berenjenas · Heladera · — · Por armar
-//                     [ ] #081 · Luquitas · … · 1 · P1 · canelones · Cocina · SIN SAL · ✓ cocinado · [✓ Pedido armado]
-// N° y cliente van en TODAS las filas (el armador mira una fila a la vez); en las repetidas, en gris más clarito.
-// Arriba de cada pedido nuevo, una línea más marcada. El botón va en la última fila, con las reglas de estadoDelPie.
+// Ej: #203 → #203 · Luquitas · Retira en el local · 6 · "0 de 6 viandas en la bandeja" · [Detalles] · [Faltan 6 de 6]
+// Los platos y sus tildes están en la ventana "Detalles" (abrirDetallePedido). El botón se prende con las reglas de
+// estadoDelPie: recién cuando están TODOS los platos tildados (así no se olvida ninguno).
 // ─────────────────────────────────────────────────────────────────────────────
 function armarLista(pedidos) {
-  const filas = renglonesDeLista(pedidos).map(fila => {
-    const pedido = fila.pedido;
-    const renglon = fila.renglon;
+  let filasHTML = '';
+  pedidos.forEach(pedido => {
     const cliente = escHtml(pedido.cliente);
-    const deCocina = renglon.clave.endsWith('-cocina');                     // endsWith = "termina con"
 
-    // 1. La casilla: tildada si se tildó (o si el pedido ya está armado); apagada si falta cocinar o ya está armado
-    const tildado = pedido.armado || (renglon.sePuedeTildar && tildadas[renglon.clave] === true);
-    const apagada = pedido.armado || !renglon.sePuedeTildar;
-    const marcada = tildado ? ' checked' : '';
-    const atributoApagada = apagada ? ' disabled' : '';
-    const claseTildada = tildado ? ' fila-armado--tildada' : '';
-    const clasePrimera = fila.esPrimero ? ' fila-armado--primera' : '';
-    const claseRepetido = fila.esPrimero ? '' : ' dato-repetido';            // N° y cliente en gris clarito
+    // 1. El estado: armado → "✓ Armado 08:42 · Juan" · sin armar → "4 de 6 viandas en la bandeja" o "Esperando a la cocina"
+    const pie = estadoDelPie(pedido);
+    let estado = `<span class="estado-por-armar">${pie.texto}</span>`;
+    let boton = `<button type="button" class="boton-principal boton-armar-fila" data-accion="armar"${pie.apagado}>${pie.boton}</button>`;
+    // ¿ya está armado? SÍ: #079 con la marca · NO: #203 en "Por armar"
+    if (pedido.armado) {
+      const quien = pedido.armadoPor ? ' · ' + escHtml(pedido.armadoPor) : '';
+      estado = `<span class="tag-exito">${pedido.textoArmado}${quien}</span>`;
+      boton = '';
+    }
 
-    // 2. Código, de dónde sale y el personalizado
-    const codigo = renglon.codigo ? `<span class="codigo-plato">${escHtml(renglon.codigo)}</span>` : '';
-    const origen = deCocina ? '<span class="etiqueta-estado origen-cocina">Cocina</span>' : '<span class="etiqueta-estado origen-heladera">Heladera</span>';
-    const personalizado = renglon.texto ? `<span class="etiqueta-estado tag-alerta">${escHtml(renglon.texto)}</span>` : '';
-
-    // 3. El estado del renglón: ✓ Armado · ✓ cocinado · ⏳ falta cocinar · Por armar
-    const quien = pedido.armadoPor ? ' · ' + escHtml(pedido.armadoPor) : '';
-    const marcaArmado = `<span class="tag-exito">${pedido.textoArmado}${quien}</span>`;
-    const estadoSinArmar = deCocina ? TAG_COCINA[renglon.listo] : '<span class="estado-por-armar">Por armar</span>';
-    const estado = pedido.armado ? marcaArmado : estadoSinArmar;
-
-    // 4. El botón, solo en la última fila de un pedido sin armar (se prende con las mismas reglas que la tarjeta)
-    const llevaBoton = fila.esUltimo && !pedido.armado;
-    const botonHTML = `<button type="button" class="boton-principal boton-armar-fila" data-accion="armar"${estadoDelPie(pedido).apagado}>✓ Pedido armado</button>`;
-    const boton = llevaBoton ? botonHTML : '';
-
-    return `
-      <tr class="fila-armado${clasePrimera}${claseTildada}" data-id-pedido="${pedido.id}">
-        <td class="celda-casilla"><input type="checkbox" class="casilla-input" data-clave="${renglon.clave}" aria-label="${renglon.cantidad} ${escHtml(renglon.nombre)} del pedido ${pedido.numero}"${marcada}${atributoApagada}></td>
-        <td class="celda-numero${claseRepetido}">${pedido.numero}</td>
-        <td class="${claseRepetido}">
+    filasHTML += `
+      <tr class="fila-armado fila-armado--primera" data-id-pedido="${pedido.id}">
+        <td class="celda-numero">${pedido.numero}</td>
+        <td>
           <button type="button" class="boton-datos-cliente" data-accion="datos" aria-haspopup="dialog" aria-label="${cliente}: datos del cliente"><span class="cliente-nombre dos-renglones">${cliente}</span></button>
         </td>
         <td><span class="dos-renglones">${escHtml(pedido.entrega)}</span></td>
-        <td class="celda-cantidad">${renglon.cantidad}</td>
-        <td>${codigo}</td>
-        <td><span class="celda-plato dos-renglones">${escHtml(renglon.nombre)}</span></td>
-        <td>${origen}</td>
-        <td>${personalizado}</td>
+        <td class="celda-cantidad">${pedido.totalViandas}</td>
         <td>${estado}</td>
+        <td><button type="button" class="boton-secundario boton-detalles" data-accion="detalles" aria-haspopup="dialog">Detalles</button></td>
         <td class="celda-boton">${boton}</td>
       </tr>`;
-  }).join('');
+  });
 
   return `
     <div class="table-wrapper tarjeta-lista-armado">
       <table class="standard-table grilla-fg tabla-armado">
         <thead>
           <tr>
-            <th class="col-casilla"><span class="solo-lector">Tildado</span></th>
             <th class="col-numero">N°</th>
             <th class="col-cliente">Cliente</th>
             <th class="col-entrega">Entrega</th>
-            <th class="col-cantidad">Cant.</th>
-            <th class="col-codigo">Código</th>
-            <th class="col-plato">Plato</th>
-            <th class="col-origen">De dónde</th>
-            <th class="col-personalizado">Personalización</th>
+            <th class="col-cantidad">Viandas</th>
             <th class="col-estado">Estado</th>
+            <th class="col-detalles"><span class="solo-lector">Detalles</span></th>
             <th class="col-boton"><span class="solo-lector">Armar</span></th>
           </tr>
         </thead>
-        <tbody>${filas}</tbody>
+        <tbody>${filasHTML}</tbody>
       </table>
     </div>`;
 }
@@ -568,7 +541,13 @@ function armarLista(pedidos) {
 function tildarVianda(casilla) {
   const clave = casilla.dataset.clave;                            // ej: '512-heladera'
   tildadas[clave] = casilla.checked;                              // true = tildada
+  const tablaDetalle = casilla.closest('.tabla-detalle-pedido');  // (30/11) la tabla de la ventana "Detalles" (o null)
   renderizarPedidos(true);                                        // (05/11) en la misma página
+  // (30/11) ¿se tildó en la ventana "Detalles"? SÍ: se vuelve a dibujar con lo nuevo (tachado y el botón de armar)
+  //         · NO: se tildó en una tarjeta
+  if (tablaDetalle) {
+    abrirDetallePedido(Number(tablaDetalle.dataset.idPedido));    // la ventana ya está abierta: cambia solo lo de adentro
+  }
   document.querySelector(`[data-clave="${clave}"]`)?.focus();     // el foco, en la misma casilla (?. = si sigue estando)
 }
 
@@ -729,6 +708,84 @@ function abrirDatosCliente(idPedido) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// abrirDetallePedido → (30/11) la ventana "Detalles" de la lista: los platos de UN pedido, cada uno con su tilde
+// ENTRADA: idPedido
+// SALIDA:  nada. Abre la ventana con una fila por plato (código, plato, cantidad, de dónde, personalización, tilde)
+//          y abajo "Cerrar" y el botón de armar, que se prende recién con TODOS los platos tildados (estadoDelPie).
+// Ej: #203 → T1 Pollo teriyaki · 5 · Heladera · [ ]   y   C1 Canelones · 1 · Cocina · SIN SAL · [ ]   → [Faltan 6 de 6]
+// La llaman: el botón "Detalles" de la lista y tildarVianda (cada tilde vuelve a dibujar la ventana con lo nuevo).
+// ─────────────────────────────────────────────────────────────────────────────
+function abrirDetallePedido(idPedido) {
+  const pedido = pedidosDelDia.find(p => p.id === idPedido);     // find = el pedido (o undefined)
+  if (!pedido) {
+    return;
+  }
+
+  // 1. Una fila por plato, con el tilde al final
+  let filasHTML = '';
+  pedido.heladera.concat(pedido.cocina).forEach(renglon => {     // concat = las dos listas juntas
+    const deCocina = renglon.clave.endsWith('-cocina');           // endsWith = "termina con"
+    const tildado = pedido.armado || (renglon.sePuedeTildar && tildadas[renglon.clave] === true);
+    const apagada = pedido.armado || !renglon.sePuedeTildar;      // armado o falta cocinar: no se toca
+    const marcada = tildado ? ' checked' : '';
+    const atributoApagada = apagada ? ' disabled' : '';
+    const claseTildada = tildado ? ' fila-armado--tildada' : '';
+    const codigo = renglon.codigo ? `<span class="codigo-plato">${escHtml(renglon.codigo)}</span>` : '';
+    let origen = '<span class="etiqueta-estado origen-heladera">Heladera</span>';
+    // ¿sale de la cocina? SÍ: los canelones "sin sal" · NO: las berenjenas de la heladera
+    if (deCocina) {
+      origen = '<span class="etiqueta-estado origen-cocina">Cocina</span> ' + TAG_COCINA[renglon.listo];
+    }
+    const personalizado = renglon.texto ? `<span class="etiqueta-estado tag-alerta">${escHtml(renglon.texto)}</span>` : '';
+    filasHTML += `
+      <tr class="fila-armado${claseTildada}">
+        <td>${codigo}</td>
+        <td><span class="celda-plato">${escHtml(renglon.nombre)}</span></td>
+        <td class="celda-cantidad">${renglon.cantidad}</td>
+        <td>${origen}</td>
+        <td>${personalizado}</td>
+        <td class="celda-casilla"><input type="checkbox" class="casilla-input casilla-grande" data-clave="${renglon.clave}" aria-label="${renglon.cantidad} ${escHtml(renglon.nombre)}"${marcada}${atributoApagada}></td>
+      </tr>`;
+  });
+
+  // 2. El botón de abajo: el mismo de la tarjeta (se prende con todo tildado). Armado → solo "Cerrar"
+  const pie = estadoDelPie(pedido);
+  let botonArmar = `<button type="button" class="btn-confirmar" data-armar-pedido="${pedido.id}"${pie.apagado}>${pie.boton}</button>`;
+  // ¿ya está armado? SÍ: #079 · NO: #203 en "Por armar"
+  if (pedido.armado) {
+    botonArmar = '';
+  }
+
+  // 3. Lo que va en la ventana
+  const frase = escHtml(`${pedido.cliente} · ${pedido.entrega}`) + ' · ' + pie.texto;
+  const cuerpo = `
+      <div class="botones-imprimir-detalle">
+        <button type="button" class="boton-secundario" data-imprimir-pedido="${pedido.id}">Imprimir pedido completo</button>
+        <button type="button" class="boton-secundario" data-imprimir-viandas="${pedido.id}">Imprimir por vianda</button>
+      </div>
+      <table class="tabla-detalle-pedido" data-id-pedido="${pedido.id}">
+        <thead>
+          <tr><th>Código</th><th>Plato</th><th>Cant.</th><th>De dónde</th><th>Personalización</th><th>Puesto</th></tr>
+        </thead>
+        <tbody>${filasHTML}</tbody>
+      </table>`;
+  const botones = `
+      <button type="button" class="btn-cancelar" data-cerrar>Cerrar</button>
+      ${botonArmar}`;
+
+  // 4. ¿La ventana ya muestra este pedido? SÍ: se tildó un plato → se cambia solo lo de adentro (sin la animación de
+  //    abrir, que parpadea en cada tilde) · NO: se tocó "Detalles" → se abre
+  const yaAbierta = document.querySelector(`#ventanaArmado .tabla-detalle-pedido[data-id-pedido="${pedido.id}"]`) !== null;
+  if (yaAbierta) {
+    document.getElementById('fraseVentanaArmado').innerHTML = frase;
+    document.querySelector('#ventanaArmado .cuerpo-ventana').innerHTML = cuerpo;
+    document.querySelector('#ventanaArmado .pie-ventana').innerHTML = botones;
+    return;
+  }
+  abrirVentana({ icono: ICONO_BANDEJA, titulo: `Pedido ${pedido.numero}`, frase: frase, cuerpo: cuerpo, botones: botones });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // pedirConfirmacion → pregunta antes de guardar la marca (no se puede deshacer)
 // ENTRADA: idPedido
 // SALIDA:  nada. Abre "¿Armaste el pedido #081?" con Cancelar / Confirmar (Confirmar llama a marcarArmado)
@@ -827,6 +884,52 @@ function imprimirEtiqueta(idPedido) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// imprimirEtiquetasViandas → (30/11) UNA etiqueta por CADA vianda del pedido, para pegar en cada una
+// ENTRADA: idPedido
+// SALIDA:  nada. Llena #hojaEtiqueta con las etiquetas chiquitas (cada una en su hoja: 58 × 40 mm, la medida de la
+//          impresora de tickets) y abre la impresión
+// Ej: #203 con 5 T1 Pollo teriyaki + 1 C1 Canelones "sin sal" → 6 etiquetas:
+//     PEDIDO #203 · 1 de 6 · T1 Pollo teriyaki · Luquitas · Lun 30/11   …   PEDIDO #203 · 6 de 6 · C1 Canelones · SIN SAL · …
+// ─────────────────────────────────────────────────────────────────────────────
+function imprimirEtiquetasViandas(idPedido) {
+  const pedido = pedidosDelDia.find(p => p.id === idPedido);     // find = el pedido (o undefined)
+  if (!pedido) {
+    return;
+  }
+
+  // 1. Lo que se repite en todas: el día y el cliente. Ej: "Lun 30/11"
+  const fecha = parseFechaLocal(fechaElegida);
+  const dia = NOMBRE_DIA_CORTO[fecha.getDay()] + ' ' + fechaDDMMAAAA(fecha).slice(0, 5);
+  const cliente = escHtml(pedido.cliente);
+
+  // 2. Una etiqueta por vianda: el renglón de 5 pollos da 5 etiquetas iguales (cambia solo el "1 de 6", "2 de 6"…).
+  //    Acá va un forEach adentro de otro a propósito: el de afuera recorre los platos y el de adentro cuenta sus viandas.
+  let etiquetasHTML = '';
+  let numeroVianda = 0;                                           // la que va: 1, 2, 3… hasta el total del pedido
+  pedido.heladera.concat(pedido.cocina).forEach(renglon => {     // concat = las dos listas juntas
+    const codigo = renglon.codigo ? escHtml(renglon.codigo) + ' ' : '';
+    const personalizado = renglon.texto ? `<span class="etiqueta-vianda-personalizado">${escHtml(renglon.texto.toUpperCase())}</span>` : '';
+    const viandasDelPlato = new Array(renglon.cantidad).fill(0); // una casilla por vianda. Ej: cantidad 5 → [0, 0, 0, 0, 0]
+    viandasDelPlato.forEach(() => {
+      numeroVianda = numeroVianda + 1;
+      etiquetasHTML += `
+        <section class="etiqueta-vianda" aria-label="Vianda ${numeroVianda} del pedido ${pedido.numero}">
+          <div class="etiqueta-vianda-arriba">
+            <span class="etiqueta-vianda-numero">PEDIDO ${pedido.numero}</span>
+            <span class="etiqueta-vianda-cuenta">${numeroVianda} de ${pedido.totalViandas}</span>
+          </div>
+          <span class="etiqueta-vianda-plato">${codigo}${escHtml(renglon.nombre)}</span>
+          ${personalizado}
+          <div class="etiqueta-vianda-pie"><span>${cliente}</span><span>${dia}</span></div>
+        </section>`;
+    });
+  });
+
+  document.getElementById('hojaEtiqueta').innerHTML = etiquetasHTML;
+  window.print();                                                 // la ventana de impresión del navegador (con su vista previa)
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // mostrarAviso → el cartelito flotante de arriba a la derecha
 // ENTRADA: tipo ('exito' o 'error') y mensaje (texto: se muestra como texto, nunca como HTML)
 // SALIDA:  nada. Lo muestra; el de éxito se va solo a los 5 segundos, el de error queda hasta tocar ×
@@ -893,11 +996,17 @@ grillaPedidos.addEventListener('click', evento => {
     case 'datos':      // según sea "Datos del cliente" (el nombre)
       abrirDatosCliente(idPedido);
       break;
-    case 'imprimir':   // según sea "Imprimir etiqueta"
+    case 'imprimir':   // según sea "Imprimir pedido completo": una etiqueta con todo el pedido
       imprimirEtiqueta(idPedido);
+      break;
+    case 'imprimir-viandas':   // según sea "Imprimir por vianda" (30/11): una etiqueta por cada vianda
+      imprimirEtiquetasViandas(idPedido);
       break;
     case 'armar':      // según sea "✓ Pedido armado": primero pregunta
       pedirConfirmacion(idPedido);
+      break;
+    case 'detalles':   // según sea "Detalles" (30/11, en la lista): la ventana con los platos y sus tildes
+      abrirDetallePedido(idPedido);
       break;
   }
 });
@@ -909,21 +1018,37 @@ ventanaArmado.addEventListener('click', evento => {
   if (tocoAfuera || tocoCerrar) cerrarVentana();
   const confirmar = evento.target.closest('[data-confirmar-armado]');
   if (confirmar) marcarArmado(Number(confirmar.dataset.confirmarArmado), confirmar);
+  // (30/11) El botón de armar de la ventana "Detalles": primero pregunta (la misma ventana pasa a "¿Armaste…?")
+  const armar = evento.target.closest('[data-armar-pedido]');
+  if (armar) {
+    pedirConfirmacion(Number(armar.dataset.armarPedido));
+  }
+  // (30/11) Los dos botones de imprimir de la ventana "Detalles"
+  const imprimirPedido = evento.target.closest('[data-imprimir-pedido]');
+  if (imprimirPedido) {
+    imprimirEtiqueta(Number(imprimirPedido.dataset.imprimirPedido));
+  }
+  const imprimirViandas = evento.target.closest('[data-imprimir-viandas]');
+  if (imprimirViandas) {
+    imprimirEtiquetasViandas(Number(imprimirViandas.dataset.imprimirViandas));
+  }
+});
+// (30/11) Los tildes de la ventana "Detalles"
+ventanaArmado.addEventListener('change', evento => {
+  if (!evento.target.matches('.casilla-input')) {
+    return;                                                       // solo las casillas
+  }
+  tildarVianda(evento.target);
 });
 document.addEventListener('keydown', evento => {
   const ventanaAbierta = ventanaArmado.style.display === 'block';
   if (evento.key === 'Escape' && ventanaAbierta) cerrarVentana();
 });
 
-// 6. (26/10) La vista: la que se eligió la última vez (si no se puede leer o es otra cosa, tarjetas).
+// 6. (30/11) La vista: siempre arranca en LISTA (la grilla con todo el pedido), aunque la última vez se hayan elegido
+//    las tarjetas. En el celu (menos de 900 px) igual se ven las tarjetas.
 //    "Ver lista" / "Ver tarjetas" la cambia; si la pantalla cambia de ancho (ej: se gira la tablet), se vuelve a dibujar.
-let vistaGuardada = '';
-try {
-  vistaGuardada = localStorage.getItem(CLAVE_VISTA) || '';
-} catch (error) {
-  vistaGuardada = '';                                             // el navegador no deja leer: tarjetas
-}
-vistaElegida = vistaGuardada === 'lista' ? 'lista' : 'tarjetas';
+vistaElegida = 'lista';
 document.getElementById('botonVista').textContent = TEXTO_BOTON_VISTA[vistaElegida];
 document.getElementById('botonVista').addEventListener('click', () => {
   const otraVista = vistaElegida === 'lista' ? 'tarjetas' : 'lista';

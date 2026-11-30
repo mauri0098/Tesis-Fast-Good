@@ -17,7 +17,8 @@
 //   construirResumen      → arma el panel "Resumen del turno": los platos a cocinar hoy y el avance
 //   abrirResumen          → abre ese panel (pide lo hecho hoy: GET /api/ordenes-produccion/hechos-hoy)
 //   abrirPedidoCocina     → ventana "Detalles" de un pedido a cocina (GET /api/ordenes-produccion/:id, solo lee)
-//   abrirDetallesPedido   → ventana "Detalles" de un pedido de cliente (con lo que ya tiene la pantalla)
+//   abrirDetallesPedido   → ventana "Detalles" de un pedido de cliente (con lo que ya tiene la pantalla).
+//                           30/11: también quién lo pidió y el total de viandas del pedido
 //   cerrarDetallesPedido, cerrarModalListo, cerrarVentanaCocina → cierran las ventanas
 //   abrirEliminarProduccion / confirmarEliminarProduccion → (11/11) "Eliminar" una producción sin hacer (solo la
 //                           administración): pregunta y DELETE /api/ordenes-produccion/detalles/:id
@@ -735,8 +736,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       .map(pedido => {
         const detalles = pedido.pedido_detalles || [];
         const platosStock = detalles.filter(det => !det.personalizado && det.listo);   // los que salen de la heladera
+        // (30/11) El total de viandas de TODO el pedido (para "Detalles"). Ej: 5 de la heladera + 1 sin sal → 6
+        let totalViandas = 0;
+        detalles.forEach(det => {
+          totalViandas = totalViandas + (Number(det.cantidad) || 0);
+        });
         return {
           ...pedido,
+          total_viandas: totalViandas,
           platos_stock: platosStock,
           pedido_detalles: detalles.filter(det => det.es_mio && !det.listo)
         };
@@ -883,12 +890,15 @@ window.abrirDetallesPedido = function (pedidoId) {
   const numero = '#' + String(idPedido).padStart(3, '0');         // ej: "#057"
   document.getElementById('modalPlatosTitulo').innerHTML = 'Pedido <span class="numero-detalles">' + numero + '</span>';
 
-  // Las 2 cajitas de arriba: el día de cocina y la entrega
+  // Las 4 cajitas de arriba: el día de cocina, la entrega y (30/11) quién lo pidió y el total de viandas del pedido
   const diaCocina = pedido.dia.diaCorto + ' ' + pedido.dia.diaMes;   // ej: "mar 27/10"
+  const cliente = pedido.cliente_nombre || 'Sin nombre';
   document.getElementById('modalPlatosBody').innerHTML = `
     <div class="datos-detalles">
       <div class="dato-detalles"><span class="nombre-dato">Cocinar</span><span class="valor-dato">${escHtml(diaCocina)}</span></div>
       <div class="dato-detalles"><span class="nombre-dato">Entrega</span><span class="valor-dato">${escHtml(pedido.diaEntrega.diaMes)}</span></div>
+      <div class="dato-detalles"><span class="nombre-dato">Pidió</span><span class="valor-dato">${escHtml(cliente)}</span></div>
+      <div class="dato-detalles"><span class="nombre-dato">Total</span><span class="valor-dato">${conPlural(pedido.total_viandas, 'vianda', 'viandas')}</span></div>
     </div>
     <p class="titulo-seccion-ventana">Se cocina aparte</p>
     ${htmlPersonalizados}

@@ -16,8 +16,7 @@
     --armado-tildada-letra: #6b766e;     /* letra gris del plato tildado (va tachado) */
     --armado-aviso-fondo: #fff8e6;       /* fondo amarillo del cartel "Todavía falta cocinar…" y del filtro "Falta cocinar" */
     --armado-aviso-borde: #f2d797;       /* su borde */
-    --armado-aviso-letra: #5c4300;       /* su letra (en el filtro, un poco más clara: --armado-aviso-filtro) */
-    --armado-aviso-filtro: #7a5a00;      /* letra del filtro "Falta cocinar" */
+    --armado-aviso-letra: #5c4300;       /* su letra */
     --armado-personalizado-fondo: #fde7e5;  /* fondo rojo suave de la pastilla del personalizado ("SIN SAL") */
     --armado-personalizado-letra: #8a1c14;  /* su letra */
     --armado-numero: 30px;               /* tamaño del número grande de la tarjeta ("#081") */
@@ -129,7 +128,7 @@
     transition: width 0.3s ease;
 }
 
-/* Los filtros (Por armar · Falta cocinar · Armados · Todos). Se llaman .filtro-armado y no .boton-filtro,
+/* Los filtros (30/11: Por armar · Armados). Se llaman .filtro-armado y no .boton-filtro,
    que en global.css es el botón "Plan" y le cambiaba el color al pasar el mouse */
 .armado-filtros {
     display: flex;
@@ -155,14 +154,7 @@
     border-color: var(--verde-principal);
 }
 
-/* "Falta cocinar" cuando hay alguno: amarillo (la clase la pone el JS) */
-.filtro-armado--alerta {
-    border-color: var(--armado-aviso-borde);
-    background: var(--armado-aviso-fondo);
-    color: var(--armado-aviso-filtro);
-}
-
-/* El elegido: verde con letra blanca. Va después de --alerta, así "Falta cocinar" elegido también se ve verde */
+/* El elegido: verde con letra blanca */
 .filtro-armado--activo,
 .filtro-armado--activo:hover {
     border-color: var(--verde-principal);
@@ -630,7 +622,7 @@
 /* Lo más angosta que queda la tabla: con menos lugar (entre 900 y 1100 px) se mueve de costado adentro de su
    recuadro (.table-wrapper), así el botón "✓ Pedido armado" siempre entra en su columna */
 table.tabla-armado {
-    min-width: 960px;
+    min-width: 760px;
 }
 
 /* La celda del botón, con poco aire a los costados: así el botón entra entero */
@@ -645,18 +637,14 @@ table.tabla-armado thead th {
     position: relative;
 }
 
-/* Los anchos de las columnas, en % (suman 100) */
-table.tabla-armado .col-casilla       { width: 4%; }
-table.tabla-armado .col-numero        { width: 6%; }    /* "#081" en un renglón */
-table.tabla-armado .col-cliente       { width: 11%; }
-table.tabla-armado .col-entrega       { width: 12%; }
-table.tabla-armado .col-cantidad      { width: 5%; }
-table.tabla-armado .col-codigo        { width: 6%; }
-table.tabla-armado .col-plato         { width: 12%; }
-table.tabla-armado .col-origen        { width: 9%; }    /* "DE DÓNDE" en un renglón */
-table.tabla-armado .col-personalizado { width: 11%; }   /* "PERSONALIZACIÓN" entero */
-table.tabla-armado .col-estado        { width: 10%; }
-table.tabla-armado .col-boton         { width: 14%; }
+/* Los anchos de las columnas, en % (suman 100). (30/11) Una fila por pedido: los platos van en la ventana "Detalles" */
+table.tabla-armado .col-numero        { width: 8%; }    /* "#081" en un renglón */
+table.tabla-armado .col-cliente       { width: 18%; }
+table.tabla-armado .col-entrega       { width: 20%; }
+table.tabla-armado .col-cantidad      { width: 8%; }
+table.tabla-armado .col-estado        { width: 20%; }
+table.tabla-armado .col-detalles      { width: 11%; }
+table.tabla-armado .col-boton         { width: 15%; }
 
 /* La línea más marcada arriba de cada pedido nuevo (la primera fila de la tabla no la necesita) */
 table.tabla-armado tbody tr.fila-armado--primera td {
@@ -735,6 +723,71 @@ table.tabla-armado .tag-espera {
     background: var(--linea-tabla);
     color: var(--texto-apagado);
     opacity: 1;
+}
+
+
+/* (30/11) El botón "Detalles" de la lista: abre la ventana con los platos del pedido */
+.boton-detalles {
+    min-height: var(--alto-boton-chico);
+    width: 100%;
+    padding: 0 10px;
+    font-size: 13px;
+}
+
+/* (30/11) La ventana "Detalles": un poco más ancha, para que entre la tabla de platos */
+.ventana-armado:has(.tabla-detalle-pedido) {
+    max-width: 760px;
+}
+
+/* La tabla de platos de la ventana: renglones altos y letra grande, para tildar fácil */
+.tabla-detalle-pedido {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.tabla-detalle-pedido th {
+    padding: 8px;
+    border-bottom: 1px solid var(--borde-gris);
+    color: var(--texto-gris);
+    font-size: 11px;
+    text-align: left;
+    text-transform: uppercase;
+}
+
+.tabla-detalle-pedido td {
+    padding: 12px 8px;
+    border-bottom: 1px solid var(--linea-tabla);
+    font-size: 15px;
+    vertical-align: middle;
+}
+
+.tabla-detalle-pedido .celda-cantidad {
+    font-size: 18px;
+    font-weight: 800;
+}
+
+/* Un plato tildado: verde suave y tachado (como en las tarjetas) */
+.tabla-detalle-pedido tr.fila-armado--tildada td {
+    background: var(--armado-tildada-fondo);
+}
+
+.tabla-detalle-pedido .fila-armado--tildada .celda-plato {
+    color: var(--armado-tildada-letra);
+    text-decoration: line-through;
+}
+
+/* El tilde, grande: fácil de tocar */
+.casilla-grande {
+    width: 26px;
+    height: 26px;
+    cursor: pointer;
+    accent-color: var(--verde-principal);
+}
+
+.btn-confirmar:disabled {
+    background: var(--linea-tabla);
+    color: var(--texto-apagado);
+    cursor: not-allowed;
 }
 
 
@@ -900,10 +953,92 @@ table.tabla-armado .tag-espera {
     font-weight: 700;
 }
 
+/* (30/11) La etiqueta de UNA vianda ("Imprimir por vianda"): chiquita, cada una en su propia hoja de 58 × 40 mm
+   (la medida de la impresora de tickets: si la impresora es otra, se cambian los 2 números de @page vianda, abajo) */
+.etiqueta-vianda {
+    page: vianda;                 /* usa la hoja "vianda" de abajo, no la A4 */
+    break-after: page;            /* la que sigue, en la hoja siguiente */
+    box-sizing: border-box;
+    width: 58mm;
+    height: 40mm;
+    padding: 3mm;
+    display: flex;
+    flex-direction: column;
+    gap: 1.5mm;
+    overflow: hidden;
+    background: #ffffff;
+    color: #000000;
+    font-family: var(--fuente);
+}
+
+.etiqueta-vianda:last-child {
+    break-after: auto;            /* la última no deja una hoja en blanco */
+}
+
+.etiqueta-vianda-arriba {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding-bottom: 1mm;
+    border-bottom: 1.5px solid #000000;
+}
+
+.etiqueta-vianda-numero {
+    font-size: 15pt;
+    font-weight: 800;
+}
+
+.etiqueta-vianda-cuenta {
+    font-size: 9pt;
+    font-weight: 700;
+}
+
+.etiqueta-vianda-plato {
+    font-size: 11pt;
+    font-weight: 700;
+    line-height: 1.15;
+}
+
+.etiqueta-vianda-personalizado {
+    align-self: flex-start;
+    padding: 0 1.5mm;
+    border: 1.5px solid #000000;
+    font-size: 9pt;
+    font-weight: 800;
+}
+
+.etiqueta-vianda-pie {
+    margin-top: auto;
+    display: flex;
+    justify-content: space-between;
+    gap: 2mm;
+    font-size: 8pt;
+}
+
+/* (30/11) Los dos botones de imprimir, arriba de la tabla de la ventana "Detalles" */
+.botones-imprimir-detalle {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.botones-imprimir-detalle .boton-secundario {
+    min-height: var(--alto-boton-chico);
+    padding: 0 12px;
+    font-size: 13px;
+}
+
 /* Al imprimir: solo la etiqueta, en negro, arriba a la izquierda de la hoja */
 @media print {
     @page {
         margin: 10mm;
+    }
+
+    /* (30/11) La hoja de cada etiqueta de vianda: 58 × 40 mm, sin márgenes */
+    @page vianda {
+        size: 58mm 40mm;
+        margin: 0;
     }
 
     body > * {
