@@ -211,19 +211,19 @@ async function crearPedidoPanel(req, res) {
     return res.status(400).json({ error: mensajeTexto });
   }
 
-  // 2e. La fecha: que exista, que sea día hábil y no antes de la primera posible
-  //     (con personalizados, un día hábil más: la misma cuenta que hace la pantalla)
+  // 2e. La fecha: que exista, que sea día de entrega (30/11: martes a sábado) y no antes de la primera posible
+  //     (siempre un día de producción en el medio y corte a las 18: la misma cuenta que hace la pantalla)
   // ¿no es una fecha de verdad? SÍ: "2026-02-30" · NO: "2026-11-30"
   if (!leerFechaPara(datos.fecha_entrega)) {
     return res.status(400).json({ error: 'La fecha de entrega es obligatoria (formato AAAA-MM-DD)' });
   }
-  // ¿no es día hábil? SÍ: un domingo · NO: un lunes
+  // ¿no es día de entrega? SÍ: un domingo o un lunes · NO: un martes
   if (!fechas.esDiaHabil(fechas.parseFechaLocal(datos.fecha_entrega))) {
-    return res.status(400).json({ error: 'La fecha de entrega tiene que ser un día hábil (de lunes a viernes, sin feriados)' });
+    return res.status(400).json({ error: 'Ese día no entregamos: las entregas son de martes a sábado (sin feriados)' });
   }
   const primera = fechas.primeraFechaEntrega(hayPersonalizado);
   const primeraFecha = fechas.fechaLocalISO(primera.fecha);            // "2026-11-30"
-  // ¿es antes de la primera posible? SÍ: hoy, con un "sin sal" · NO: el lunes
+  // ¿es antes de la primera posible? SÍ: pedido el martes para el miércoles · NO: para el jueves
   if (datos.fecha_entrega < primeraFecha) {
     return res.status(400).json({ error: 'La primera fecha de entrega disponible es el ' + fechas.fechaDDMMAAAA(primera.fecha) });
   }

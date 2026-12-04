@@ -2,7 +2,7 @@
 // pedirCocina.js — Ventana "Pedir a cocina" de la pantalla Producción (pantallas/heladera/heladera.html)
 //
 // Funciones:
-//   abrirPedirACocina        → abre la ventana: fecha (mañana), el aviso de los que faltan, el filtro de plan y la lista limpia
+//   abrirPedirACocina        → abre la ventana: fecha (02/12: hoy), el aviso de los que faltan, el filtro de plan y la lista limpia
 //                              (si se le pasa un plato, abre con ese plato ya buscado)
 //   platosDelFiltro          → los platos que se ven con el plan, las pestañas y lo buscado, ya ordenados
 //   renderizarPestanasPedido → dibuja las pestañas Todos / Sin stock / Bajos / Bien (se pueden elegir varias)
@@ -41,7 +41,7 @@ const DIAS_SEMANA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'vier
 // abrirPedirACocina → abre la ventana "Pedir a cocina"
 // ENTRADA: nombrePlato (opcional): el plato del menú ⋯ de una fila. Sin nada ("+ Pedir a cocina" y la ventana
 //          Pendientes) abre con todos los platos
-// SALIDA:  nada (pone la fecha de mañana, el aviso de los que faltan, arma el filtro de plan,
+// SALIDA:  nada (pone la fecha de hoy (02/12: antes mañana), el aviso de los que faltan, arma el filtro de plan,
 //          elige las pestañas, borra lo escrito antes y dibuja la lista)
 // Ej: con 2 platos sin stock y 3 bajos → "5 platos están abajo del mínimo" y arranca con "Sin stock" y "Bajos" elegidas
 //     abrirPedirACocina('fideos') → arranca en "Todos" con "fideos" escrito en Buscar
@@ -49,12 +49,13 @@ const DIAS_SEMANA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'vier
 function abrirPedirACocina(nombrePlato) {
   const platoBuscado = nombrePlato || '';                                           // '' = sin plato elegido
 
-  // 1. Para cuándo: arranca en mañana y no deja elegir días pasados
+  // 1. Para cuándo: (02/12) arranca en HOY (lo que se produce es para hoy) y no deja elegir días pasados.
+  //    Los pedidos a cocina no siguen las reglas de los pedidos de clientes (día de producción, corte de las 18):
+  //    se piden cuando se quiera. Se puede elegir otro día si hace falta.
   const hoy = new Date();                                                           // hoy, en la computadora
-  const manana = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + 1);    // mañana
   const inputFecha = document.getElementById('pFecha');                             // el casillero de la fecha
   inputFecha.min = fechaLocalISO(hoy);                                              // no deja elegir antes de hoy
-  inputFecha.value = fechaLocalISO(manana);                                         // arranca en mañana
+  inputFecha.value = fechaLocalISO(hoy);                                            // arranca en hoy
 
   // 2. Cuántos platos faltan, con la misma regla de la tabla (los "sin mínimo" no cuentan).
   //    filter arma una lista con los que cumplen y length dice cuántos son. Ej: [fideos (sin), tarta (bien)] → 1 sin stock

@@ -3,6 +3,8 @@
 //
 // Funciones:
 //   iniciarConsultarPedidos → al abrir: engancha el buscador, las fechas, los estados y las teclas, y carga estados y pedidos
+//   traerPedidos            → (02/12) pide los pedidos de un rango de fechas de ENTREGA (GET /api/pedidos?entrega_desde=…)
+//                             y avisa si llegaron 1000 (el tope de Supabase). Así la pantalla no baja todos los pedidos.
 //   renderizarPedidos       → el filtro (fecha + buscador + estado) y la tabla de a 15
 //   renderizarFiltrosEstado → escribe en la lista de estados cuántos pedidos hay de cada uno, marca el elegido y
 //                             lo muestra en la barra ("Estado: Registrado")
@@ -17,6 +19,7 @@
 //   abrirFaltanInsumos / responderFaltanInsumos → (24/10) la ventana "Faltan insumos": "¿Pasarlo igual?"
 //   guardarEstado           → manda el estado nuevo (PUT /api/pedidos/:id/estado) y muestra el que quedó guardado
 //   pintarEstado            → pinta el select con el color de su estado
+//   (02/12) el botón "Editar" de cada fila abre "Editar pedido" (abrirPago, pagoPedido.js): datos, fecha y pago
 //   abrirDetalles           → la ventana "Detalles" (24/10: 3 cajitas Entrega · Envío · Viandas,
 //                             un recuadro por combo con sus platos, y el total)
 //   abrirAnular             → la ventana "Anular pedido" (pide el PIN)
@@ -42,6 +45,12 @@ let cambioConFaltantes = null;         // { pedido, select, nuevoId, anteriorId 
 
 const ESTADO_EN_PREPARACION = 2;       // "En Preparación"
 const ESTADO_CANCELADO = 5;            // "Cancelado" (anulado): no cambia más de estado ni se cobra
+const ESTADO_ENTREGADO = 4;            // (02/12) "Entregado": ya no se edita (la usa también pagoPedido.js)
+// (02/12) Desde cuántos días atrás (de fecha de entrega) se piden los pedidos: al abrir y con "Ver todos".
+// Ej: hoy 02/12 → al abrir, entregas desde el 02/11 · "Ver todos", desde el 03/09. Lo más viejo: con "Aplicar" y su fecha.
+const DIAS_AL_ABRIR = 30;
+const DIAS_VER_TODOS = 90;
+const TOPE_SUPABASE = 1000;            // Supabase manda como mucho 1000 filas por consulta
 // Con estos métodos, antes de preparar se confirma que el cliente pagó (el efectivo se cobra al entregar)
 const METODOS_PAGO_PREVIO = ['Transferencia', 'Tarjeta Débito', 'Tarjeta Crédito', 'Mixto'];
 
@@ -74,7 +83,8 @@ const ENVIO_PEDIDO = {
 const MENSAJE_VACIO = {
   hoy:     'No hay pedidos para entregar hoy',                     // 28/10: antes "para producir hoy"
   entrega: 'No hay pedidos con entrega en esas fechas',
-  todos:   'No hay pedidos registrados'
+  todos:   'No hay pedidos en los últimos 90 días',          // (02/12) "Ver todos" trae 90 días
+  pasarHoy: 'No hay pedidos para pasar a producción hoy'          // (02/12) el botón "Pasar hoy"
 };
 
 document.addEventListener('DOMContentLoaded', iniciarConsultarPedidos);  // cuando la página terminó de cargar, arranca
@@ -95,12 +105,38 @@ async function iniciarConsultarPedidos() {
   // 2. Al abrir: los pedidos que se ENTREGAN HOY (28/10: antes, los del próximo día hábil, que eran los que se cocinan
   //    hoy; eso ahora lo muestra el Inicio). Hoy es el día de Argentina (ZONA_ARGENTINA, de fechas.js), sin importar la
   //    hora de la compu. 'en-CA' escribe 'AAAA-MM-DD'. Ej: martes 28/10 a las 23 h → '2026-10-28'
-  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: ZONA_ARGENTINA }).format(new Date());
-  document.getElementById('FechaDesde').value = hoy;               // las fechas muestran hoy
-  document.getElementById('FechaHasta').value = hoy;
-  filtroFechas = { modo: 'hoy', desde: hoy, hasta: hoy };          // el modo "entregas de hoy"
+  //    (02/12) Ahora abre en "Pasar hoy": los pedidos que hay que pasar a producción hoy y los atrasados (sin fecha
+  //    de entrega elegida: son de varios días). Con "Aplicar" o "Ver todos" se ve lo de siempre.
+  document.getElementById('FechaDesde').value = '';
+  document.getElementById('FechaHasta').value = '';
+  filtroFechas = { modo: 'pasarHoy', desde: '', hasta: '' };       // el modo "pasar hoy"
   document.getElementById('btnAplicarFechas').addEventListener('click', () => aplicarFechas('aplicar'));  // "Aplicar"
   document.getElementById('btnVerTodos').addEventListener('click', () => aplicarFechas('todos'));        // "Ver todos"
+  // 2a. (02/12) El botón "📌 Pasar hoy" del cartel de arriba: la tabla muestra solo los pedidos que hay que pasar a
+  //     producción hoy (y los atrasados), de cualquier fecha de entrega. El cartel se dibuja de nuevo seguido, por eso
+  //     el escuchador va en el cartel (closest = el botón tocado, o null si se tocó otra parte del cartel)
+  document.getElementById('resumenHoy').addEventListener('click', evento => {
+    // (02/12) "🛵 Para entregar hoy": los pedidos que se entregan hoy, en cualquier estado (menos anulados)
+    const botonEntregar = evento.target.closest('[data-ver-entrega-hoy]');
+    if (botonEntregar) { // ¿tocó "Para entregar hoy"? SÍ: la fecha de entrega = hoy · NO: sigue con "Pasar hoy"
+      const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: ZONA_ARGENTINA }).format(new Date());
+      document.getElementById('FechaDesde').value = hoy;
+      document.getElementById('FechaHasta').value = hoy;
+      filtroFechas = { modo: 'hoy', desde: hoy, hasta: hoy };
+      filtroEstado = 'todos';
+      renderizarPedidos(1);
+      return;
+    }
+    const boton = evento.target.closest('[data-ver-pasar-hoy]');
+    if (!boton) {
+      return;                                                      // se tocó otra parte del cartel: nada
+    }
+    document.getElementById('FechaDesde').value = '';              // sin fecha de entrega: son de varios días
+    document.getElementById('FechaHasta').value = '';
+    filtroFechas = { modo: 'pasarHoy', desde: '', hasta: '' };
+    filtroEstado = 'todos';
+    renderizarPedidos(1);
+  });
 
   // 2b. Los botones de estado de arriba de la tabla: filtran la lista y se vuelve a la página 1.
   //     Un solo "escuchador" para los 6 botones (closest = el botón tocado, o null si se tocó entre dos botones)
@@ -140,9 +176,8 @@ async function iniciarConsultarPedidos() {
     if (!respuestaEstados.ok) throw new Error('HTTP ' + respuestaEstados.status);  // si el servidor dio error, va al catch
     estadoOptions = await respuestaEstados.json();                 // [{ id: 1, nombre: 'Registrado' }, …]
 
-    const respuestaPedidos = await apiFetch('/api/pedidos');       // los pedidos
-    if (!respuestaPedidos.ok) throw new Error('HTTP ' + respuestaPedidos.status);
-    todosPedidos = await respuestaPedidos.json();                  // la lista completa
+    // (02/12) Los pedidos con entrega desde hace 30 días en adelante (no todos: así no se pasa el tope de 1000)
+    todosPedidos = await traerPedidos(DIAS_AL_ABRIR, '');
 
     renderizarPedidos(1);                                          // la tabla, desde la página 1
   } catch (error) {                                                // si no se pudo...
@@ -150,6 +185,44 @@ async function iniciarConsultarPedidos() {
     document.getElementById('pedidosBody').innerHTML =             // ...y en la tabla, un mensaje simple (en rojo: texto-error)
       '<tr><td colspan="10" class="loading-text texto-error">Error al conectar con el servidor</td></tr>';
   }
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// traerPedidos → (02/12) pide al servidor los pedidos de un rango de fechas de ENTREGA
+// ENTRADA: diasAtras (desde cuántos días antes de hoy; o null si se da la fecha) y hasta ('AAAA-MM-DD' o '' = sin tope).
+//          Con una fecha exacta: traerPedidos('2026-03-15', '2026-03-15') (el primer dato es la fecha "desde")
+// SALIDA:  la lista de pedidos. Si el servidor falla, lanza el error (lo atrapa el que la llama y lo muestra).
+//          Si llegaron 1000 (el tope de Supabase), avisa en amarillo: puede haber más y no se ven.
+// Ej: hoy 02/12, traerPedidos(30, '') → GET /api/pedidos?entrega_desde=2026-11-02 → [400 pedidos]
+// La llaman: al abrir la pantalla, "Aplicar" (una fecha) y "Ver todos" (90 días).
+// ─────────────────────────────────────────────────────────────────────────────
+async function traerPedidos(desde, hasta) {
+  // 1. La fecha "desde": la que vino escrita, o hoy (de Argentina) menos los días pedidos
+  let entregaDesde = desde;
+  // ¿vino un número de días? SÍ: 30 → hoy menos 30 días · NO: vino la fecha '2026-03-15'
+  if (typeof desde === 'number') {
+    const hoy = parseFechaLocal(new Intl.DateTimeFormat('en-CA', { timeZone: ZONA_ARGENTINA }).format(new Date()));
+    entregaDesde = fechaLocalISO(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - desde));
+  }
+
+  // 2. Se pide (URLSearchParams arma la dirección. Ej: "entrega_desde=2026-11-02&entrega_hasta=2026-11-02")
+  const parametros = new URLSearchParams();
+  parametros.set('entrega_desde', entregaDesde);
+  if (hasta) { // ¿hay fecha "hasta"? SÍ: "Aplicar" con un día · NO: al abrir o "Ver todos" (sin tope)
+    parametros.set('entrega_hasta', hasta);
+  }
+  const respuesta = await apiFetch('/api/pedidos?' + parametros.toString());
+  if (!respuesta.ok) { // ¿el servidor dio error? SÍ: 500 → lo atrapa el que la llama · NO: sigue
+    throw new Error('HTTP ' + respuesta.status);
+  }
+  const pedidos = await respuesta.json();
+
+  // 3. ¿Llegaron 1000? SÍ: puede haber más que Supabase no mandó → aviso · NO: están todos
+  if (pedidos.length >= TOPE_SUPABASE) {
+    mostrarCartel('alerta', 'Se ven los ' + TOPE_SUPABASE + ' pedidos más nuevos: elegí una fecha de entrega y tocá "Aplicar" para ver los demás.', '⚠ Hay demasiados pedidos');
+  }
+  return pedidos;
 }
 
 
@@ -186,6 +259,78 @@ function renderizarPedidos(pagina) {
     }
   });
   const fechaHoyCorta = hoy.slice(8, 10) + '/' + hoy.slice(5, 7);  // '2026-11-13' → '13/11'
+
+  // 0b. (02/12) "Pasar hoy": los Registrados (1) que hay que pasar HOY porque se producen en el próximo día de
+  //     producción, y los atrasados (su producción ya es hoy o ya pasó y nadie los pasó).
+  //     El próximo día de producción: el primer día de entrega cuya producción viene después de hoy.
+  //     Ej: hoy lunes → producción martes · hoy viernes o sábado → producción lunes (el domingo no se produce)
+  const hoyFecha = parseFechaLocal(hoy);
+  let entregaCandidata = proximoDiaHabil(hoyFecha);
+  while (fechaLocalISO(diaDeProduccion(entregaCandidata)) <= hoy) {
+    entregaCandidata = proximoDiaHabil(entregaCandidata);
+  }
+  const proximaProduccion = fechaLocalISO(diaDeProduccion(entregaCandidata));   // ej: hoy lunes 30/11 → '2026-12-01'
+  //     Cada pedido queda marcado (lo usan el filtro y la fila):
+  //       pedido.urgencia      = 'atrasado' · 'pasarHoy' · '' (solo los Registrados: los que FALTA pasar)
+  //       pedido.enTandaManana = true si se produce en el próximo día de producción, en CUALQUIER estado (menos anulado):
+  //                              (02/12) así el que ya pasaste se queda en "Pasar hoy" y lo seguís controlando.
+  //                              Al otro día ya no es de la tanda (su producción es hoy) y deja de aparecer solo.
+  let paraPasarHoy = 0;
+  let atrasados = 0;
+  let deLaTanda = 0;
+  todosPedidos.forEach(pedido => {
+    pedido.urgencia = '';
+    pedido.enTandaManana = false;
+    const sinFechaOAnulado = !pedido.fecha_entrega || pedido.id_estado === ESTADO_CANCELADO;
+    // ¿no tiene fecha o está anulado? SÍ: no cuenta para nada · NO: sigue
+    if (sinFechaOAnulado) {
+      return;                                                      // return = saltear este y seguir con el siguiente
+    }
+    const produccion = fechaLocalISO(diaDeProduccion(parseFechaLocal(pedido.fecha_entrega)));
+    const enLaTanda = produccion > hoy && produccion <= proximaProduccion;
+    // ¿se produce en el próximo día de producción? SÍ: entrega pasado mañana (cualquier estado) · NO: hoy, antes o más adelante
+    if (enLaTanda) {
+      pedido.enTandaManana = true;
+      deLaTanda = deLaTanda + 1;
+    }
+    const estaRegistrado = (pedido.id_estado || 1) === 1;
+    // ¿ya no está Registrado? SÍ: ya se pasó a producción → no falta pasarlo · NO: sigue
+    if (!estaRegistrado) {
+      return;
+    }
+    // ¿su producción ya es hoy o ya pasó? SÍ: entrega mañana y sigue Registrado → atrasado · NO: tiene tiempo o es de la tanda
+    if (produccion <= hoy) {
+      pedido.urgencia = 'atrasado';
+      atrasados = atrasados + 1;
+      return;
+    }
+    // ¿es de la tanda de mañana? SÍ: hay que pasarlo hoy · NO: más adelante, hay tiempo
+    if (enLaTanda) {
+      pedido.urgencia = 'pasarHoy';
+      paraPasarHoy = paraPasarHoy + 1;
+    }
+  });
+  // (02/12) El botón elegido se ve marcado (verde): "Pasar hoy" (modo 'pasarHoy') o "Para entregar hoy" (modo 'hoy')
+  let claseActivoPasar = '';
+  let claseActivoEntregar = '';
+  if (modo === 'pasarHoy') { // ¿está mirando "Pasar hoy"? SÍ: ese botón marcado · NO: sin marcar
+    claseActivoPasar = ' boton-resumen--activo';
+  }
+  if (modo === 'hoy') { // ¿está mirando "Para entregar hoy"? SÍ: ese botón marcado · NO: sin marcar
+    claseActivoEntregar = ' boton-resumen--activo';
+  }
+  let partePasarHoy = '<span class="resumen-hoy-ninguno">Nada para pasar hoy</span>';
+  const hayParaPasar = deLaTanda + atrasados > 0;
+  // ¿hay algo de la tanda de mañana o atrasado? SÍ: el botón "Pasar hoy: 2 de 5" · NO: "Nada para pasar hoy" en gris
+  if (hayParaPasar) {
+    let parteAtrasados = '';
+    if (atrasados > 0) { // ¿quedó alguno sin pasar? SÍ: 1 → "⚠ Atrasados: 1" en rojo · NO: nada
+      parteAtrasados = `<span class="resumen-atrasados">⚠ Atrasados: ${atrasados}</span>`;
+    }
+    partePasarHoy = `<button type="button" class="boton-pasar-hoy${claseActivoPasar}" data-ver-pasar-hoy title="Los pedidos que se producen mañana: los que faltan pasar y los que ya pasaste">
+      📌 Pasar hoy: <strong>${paraPasarHoy}</strong> de ${deLaTanda}${parteAtrasados}</button>`;
+  }
+
   let partePersonalizados = '<span class="resumen-hoy-ninguno">Sin personalizados</span>';
   if (personalizadosDeHoy > 0) { // ¿hay personalizados hoy? SÍ: 2 → en rosa, bien a la vista · NO: 0 → "Sin personalizados"
     partePersonalizados = `<span class="resumen-hoy-personalizados">⚠ Personalizados: ${personalizadosDeHoy}
@@ -193,7 +338,8 @@ function renderizarPedidos(pagina) {
   }
   document.getElementById('resumenHoy').innerHTML = `
     <span class="resumen-hoy-fecha">Hoy ${fechaHoyCorta}</span>
-    <span class="resumen-hoy-cantidad">Pedidos para entregar: <strong>${pedidosDeHoy}</strong></span>
+    <button type="button" class="boton-entregar-hoy${claseActivoEntregar}" data-ver-entrega-hoy title="Los pedidos que se entregan hoy (Retira y Delivery)">🛵 Para entregar hoy: <strong>${pedidosDeHoy}</strong></button>
+    ${partePasarHoy}
     ${partePersonalizados}`;
 
   // 1. Los pedidos que se ven: por fecha de entrega (según el modo), por personalizados (11/11) y por nombre del
@@ -208,6 +354,11 @@ function renderizarPedidos(pagina) {
     if (conFechas && desde && entrega < desde) return false;                   // antes de "desde": no
     if (conFechas && hasta && entrega > hasta) return false;                   // después de "hasta": no
     if (modo === 'hoy' && pedido.id_estado === ESTADO_CANCELADO) return false; // hoy no muestra anulados
+    // (02/12) "Pasar hoy": solo los que hay que pasar hoy y los atrasados (pedido.urgencia, parte 0b)
+    const noEsParaPasar = modo === 'pasarHoy' && pedido.urgencia === '' && !pedido.enTandaManana;
+    if (noEsParaPasar) { // ¿eligió "Pasar hoy" y no es de la tanda ni falta pasarlo? SÍ: entrega la semana que viene · NO: se ve
+      return false;
+    }
     // (11/11) Personalizados: ¿tiene algún plato personalizado? find = el primero que lo es (o undefined).
     //         Ej: [3 fideos, 2 fideos "sin sal"] → tiene · [10 fideos] → no tiene
     const platoPersonalizado = (pedido.pedido_detalles || []).find(detalle => detalle.personalizado === true);
@@ -234,6 +385,11 @@ function renderizarPedidos(pagina) {
   if (hayBusqueda) mensajeVacio = 'No se encontraron pedidos con ese nombre';
 
   // 4. La tabla, de a 15 por página. crearPaginacion (paginacion.js) llama a crearFilaPedido una vez por fila.
+  //    (02/12) Con "Ver todos", abajo dice de cuántos días son: "Mostrando 15 de 400 pedidos de los últimos 90 días"
+  let nombreDatos = 'pedidos';
+  if (modo === 'todos') { // ¿está en "Ver todos"? SÍ: aclara los 90 días · NO: "Mostrando 15 de 35 pedidos"
+    nombreDatos = 'pedidos de los últimos ' + DIAS_VER_TODOS + ' días';
+  }
   paginacionPedidos = crearPaginacion({
     datos: delEstado,                                              // los pedidos que se ven
     porPagina: 15,                                                 // de a 15
@@ -243,7 +399,7 @@ function renderizarPedidos(pagina) {
     filaVacia: '<tr><td colspan="10" class="loading-text">' + escHtml(mensajeVacio) + '</td></tr>',  // si no hay ninguno
     paginaInicial: pagina,                                         // en qué página arranca
     contenedorResumen: document.getElementById('resumenPaginacion'),  // donde va "Mostrando X de Y pedidos"
-    nombreDatos: 'pedidos'                                         // cómo se llaman en ese texto
+    nombreDatos: nombreDatos                                       // cómo se llaman en ese texto (02/12: con "Ver todos", de los últimos 90 días)
   });
 }
 
@@ -362,7 +518,13 @@ function crearFilaPedido(pedido) {
   // b. Un pedido anulado no se cobra ni se anula otra vez: "Pago" apagado, "Anulado" en gris y sin el detalle de pago.
   //    Si ya pagó (y no está anulado), el detalle va en verde y con ✓. Ej: '' → "✓ Cobrado" · 'Débito' → "✓ Débito"
   const anulado     = pedido.id_estado === ESTADO_CANCELADO;
-  const pagoApagado = anulado ? 'disabled title="Un pedido anulado no se cobra"' : '';
+  // (02/12) "Editar" (antes "Pago"): apagado si está anulado o entregado
+  let pagoApagado = '';
+  const noSeEdita = anulado || pedido.id_estado === ESTADO_ENTREGADO;
+  // ¿está anulado o entregado? SÍ: #240 entregado → apagado · NO: #250 Registrado → se puede editar
+  if (noSeEdita) {
+    pagoApagado = 'disabled title="Un pedido anulado o entregado no se edita"';
+  }
   const botonAnular = anulado
     ? '<button type="button" class="btn-eliminar" disabled>Anulado</button>'
     : '<button type="button" class="btn-eliminar btn-anular">Anular</button>';
@@ -402,6 +564,18 @@ function crearFilaPedido(pedido) {
     entregaVisible = 'Hoy';
     claseHoy = ' entrega-hoy';
   }
+  // e3. (30/11) Su día de producción (se arma y se cocina lo personalizado): el día anterior a la entrega (diaDeProduccion, fechas.js).
+  //     Va chiquito abajo de la entrega. Ej: entrega 03/12 → "Prod. 02/12" · sin fecha de entrega → nada
+  let produccion = '';
+  // ¿tiene fecha de entrega? SÍ: '2026-12-03' → "02/12" · NO: (pedidos viejos) sin producción
+  if (pedido.fecha_entrega) {
+    produccion = fechaDDMMAAAA(diaDeProduccion(parseFechaLocal(pedido.fecha_entrega))).slice(0, 5);
+  }
+  let produccionHTML = '';
+  // ¿hay día de producción? SÍ: "Prod. 02/12" · NO: la celda queda solo con la entrega
+  if (produccion) {
+    produccionHTML = '<span class="dato-chico">Prod. ' + escHtml(produccion) + '</span>';
+  }
 
   // f. (05/11) La dirección y abajo el teléfono (la columna Teléfono se sacó). Ej: "Av. Colón 1250" / "351 555-0101"
   //    En el celu esto mismo va también abajo del número de pedido (lo único que se ve al lado de Acciones, que queda fija)
@@ -418,7 +592,7 @@ function crearFilaPedido(pedido) {
   const fila = document.createElement('tr');
   fila.innerHTML = `
     <td class="col-numero">${escHtml(numero)}<span class="dato-chico direccion-celu"></span></td>
-    <td class="col-entrega${claseHoy}" title="Entrega: ${escHtml(entregaCompleta)}">${escHtml(entregaVisible)}</td>
+    <td class="col-entrega${claseHoy}" title="Entrega: ${escHtml(entregaCompleta)}">${escHtml(entregaVisible)}${produccionHTML}</td>
     <td class="col-cliente"><span class="dos-renglones"></span></td>
     <td class="col-direccion"><span class="dos-renglones direccion-pedido${claseSinDireccion}"></span><span class="dato-chico telefono-pedido"></span></td>
     <td class="col-viandas">${escHtml(totalViandas)}</td>
@@ -432,7 +606,7 @@ function crearFilaPedido(pedido) {
     <td class="col-acciones">
       <div class="acciones-pedido">
         <button type="button" class="btn-detalles">Detalles</button>
-        <button type="button" class="btn-pago" ${pagoApagado}>Pago</button>
+        <button type="button" class="btn-pago" ${pagoApagado}>Editar</button>
         ${botonAnular}
       </div>
     </td>`;
@@ -472,9 +646,23 @@ function crearFilaPedido(pedido) {
   select.addEventListener('change', () => alCambiarEstado(pedido, select));  // al elegir otro estado
   fila.cells[6].firstElementChild.prepend(select);                 // columna 7: estado (prepend = adentro y primero: antes de su ▾). 05/11: sin Teléfono, es la 7
 
+  // 4b. (02/12) Abajo del estado, si hay que pasarlo hoy: "📌 Pasar hoy" (naranja) o "⚠ Atrasado" (rojo).
+  //     pedido.urgencia la calcula renderizarPedidos (parte 0b). El texto es fijo: va con textContent igual.
+  const MARCA_URGENCIA = {
+    pasarHoy: { texto: '📌 Pasar hoy', clase: 'marca-pasar-hoy' },
+    atrasado: { texto: '⚠ Atrasado',   clase: 'marca-atrasado' }
+  };
+  const marca = MARCA_URGENCIA[pedido.urgencia];                   // undefined si tiene tiempo
+  if (marca) { // ¿hay que pasarlo hoy o está atrasado? SÍ: Registrado con entrega pasado mañana · NO: tiene tiempo
+    const textoMarca = document.createElement('span');
+    textoMarca.className = 'dato-chico ' + marca.clase;
+    textoMarca.textContent = marca.texto;
+    fila.cells[6].appendChild(textoMarca);
+  }
+
   // 5. Los botones de la fila (?. = "si existe el botón": un anulado no tiene "Anular")
   fila.querySelector('.btn-detalles').addEventListener('click', () => abrirDetalles(pedido.id));  // "Detalles"
-  fila.querySelector('.btn-pago').addEventListener('click', () => abrirPago(pedido.id));          // "Pago" (pagoPedido.js)
+  fila.querySelector('.btn-pago').addEventListener('click', () => abrirPago(pedido.id));          // "Editar" (02/12: antes "Pago"; pagoPedido.js)
   fila.querySelector('.btn-anular')?.addEventListener('click', () => abrirAnular(pedido.id));     // "Anular"
 
   return fila;                                                     // la fila terminada
@@ -485,11 +673,13 @@ function crearFilaPedido(pedido) {
 // aplicarFechas → el filtro de fechas de entrega
 // ENTRADA: modo: 'aplicar' (la fecha de entrega escrita) o 'todos' ("Ver todos": sin fechas)
 // SALIDA:  nada (cambia filtroFechas y vuelve a dibujar desde la página 1; si Desde > Hasta, avisa y no filtra)
+//          (02/12) Ahora también PIDE al servidor: "Ver todos" = los últimos 90 días de entrega (reemplaza la lista);
+//          "Aplicar" = ese día (se suma a la lista lo que no estaba, así "Pasar hoy" sigue contando bien)
 // En la pantalla hay una sola fecha ("Fecha de entrega" = Desde): Hasta, que no se ve, toma la misma.
 // Así se usa el mismo filtro de siempre, con un solo día.
 // Ej: fecha de entrega 20/10 → la tabla muestra solo los pedidos con entrega el 20/10/2026
 // ─────────────────────────────────────────────────────────────────────────────
-function aplicarFechas(modo) {
+async function aplicarFechas(modo) {
   const inputDesde = document.getElementById('FechaDesde');        // el casillero "Fecha de entrega"
   const inputHasta = document.getElementById('FechaHasta');        // el casillero "Hasta" (escondido)
   inputHasta.value = inputDesde.value;                             // una sola fecha: Hasta = Desde
@@ -499,6 +689,12 @@ function aplicarFechas(modo) {
     inputDesde.value = '';
     inputHasta.value = '';
     filtroFechas = { modo: 'todos', desde: '', hasta: '' };
+    try {
+      todosPedidos = await traerPedidos(DIAS_VER_TODOS, '');  // (02/12) los últimos 90 días de entrega
+    } catch (error) {
+      console.error('No se pudieron cargar los pedidos:', error);
+      mostrarCartel('alerta', 'No se pudieron traer los pedidos. Probá de nuevo.', '⚠ Sin conexión');
+    }
     renderizarPedidos(1);
     return;
   }
@@ -512,8 +708,27 @@ function aplicarFechas(modo) {
     return;
   }
 
-  // 3. Con alguna fecha, el rango; sin ninguna, todo
+  // 3. (02/12) Con alguna fecha: se piden al servidor los de ese día y se suman a la lista los que no estaban.
+  //    Para no repetir, primero un objeto con los números que ya están: { 250: true, 251: true }
   const hayAlgunaFecha = Boolean(desde || hasta);
+  if (hayAlgunaFecha) { // ¿eligió una fecha? SÍ: 15/03 → se piden los del 15/03 · NO: se ve todo lo que ya está
+    try {
+      const delDia = await traerPedidos(desde || hasta, hasta || desde);
+      const yaEstan = {};
+      todosPedidos.forEach(pedido => {
+        yaEstan[pedido.id] = true;
+      });
+      delDia.forEach(pedido => {
+        if (yaEstan[pedido.id]) {
+          return;                                                  // (return = ya estaba: sigue con el próximo)
+        }
+        todosPedidos.push(pedido);
+      });
+    } catch (error) {
+      console.error('No se pudieron cargar los pedidos:', error);
+      mostrarCartel('alerta', 'No se pudieron traer los pedidos de esa fecha. Probá de nuevo.', '⚠ Sin conexión');
+    }
+  }
   filtroFechas = hayAlgunaFecha ? { modo: 'entrega', desde: desde, hasta: hasta } : { modo: 'todos', desde: '', hasta: '' };
   renderizarPedidos(1);
 }
@@ -669,6 +884,13 @@ async function guardarEstado(pedido, select, nuevoId, anteriorId, aunqueFaltenIn
     if (datos.todo_de_heladera === true) {
       mostrarCartel('exito', 'Pedido #' + String(pedido.id).padStart(3, '0') + ': todo sale de la heladera, pasa directo a Por armar.');
     }
+    // (03/12) ¿quedaron insumos en negativo al pasarlo a Por armar? SÍ: el pedido pasó igual, se avisa · NO: nada
+    //         Ej: [{ nombre: 'Carne', falta: 700, unidad: 'g' }] → "Faltaron 700 g de Carne. Cargá la compra."
+    const avisos = datos.avisos || [];
+    if (avisos.length > 0) {
+      const faltantes = avisos.map(aviso => Number(aviso.falta) + ' ' + (aviso.unidad || '') + ' de ' + aviso.nombre).join(', ');
+      mostrarCartel('alerta', 'Faltaron ' + faltantes + '. El pedido pasó igual: cargá la compra.', '⚠ Quedaron insumos en negativo');
+    }
     return true;
   } catch (error) {                                                // si no hubo respuesta...
     console.error('No se pudo cambiar el estado:', error);
@@ -716,8 +938,13 @@ function abrirDetalles(pedidoId) {
   const realizado = pedido.fecha_pedido ? fechaHoraDDMMAAAA(fechaDeTimestamp(pedido.fecha_pedido)).replace(' ', ' · ') : '—';
   document.getElementById('modalFechaPedido').textContent = realizado;
 
-  // 2. (24/10) Arriba: las 3 cajitas: Entrega · Envío · Viandas (26/10: sin el renglón del cliente y su mail)
+  // 2. (24/10) Arriba: las cajitas: Entrega · (30/11) Producción · Envío · Viandas (26/10: sin el renglón del cliente y su mail)
   const entrega = pedido.fecha_entrega ? fechaDDMMAAAA(parseFechaLocal(pedido.fecha_entrega)).slice(0, 5) : '—';   // ej: "28/10"
+  let produccion = '—';
+  // ¿tiene fecha de entrega? SÍ: entrega 03/12 → se produce el 02/12 · NO: (pedidos viejos) "—"
+  if (pedido.fecha_entrega) {
+    produccion = fechaDDMMAAAA(diaDeProduccion(parseFechaLocal(pedido.fecha_entrega))).slice(0, 5);
+  }
   const envio = ENVIO_PEDIDO[pedido.tipo_entrega];                 // { texto: 'Delivery', … }, o undefined (pedidos viejos)
   const textoEnvio = envio ? envio.texto : '—';
   let totalViandas = 0;                                            // la suma de las cantidades de los platos
@@ -727,6 +954,7 @@ function abrirDetalles(pedidoId) {
   const htmlArriba = `
     <div class="cajitas-detalle">
       <div class="cajita-detalle"><span class="nombre-cajita">Entrega</span><span class="valor-cajita">${escHtml(entrega)}</span></div>
+      <div class="cajita-detalle"><span class="nombre-cajita">Producción</span><span class="valor-cajita">${escHtml(produccion)}</span></div>
       <div class="cajita-detalle"><span class="nombre-cajita">Envío</span><span class="valor-cajita">${escHtml(textoEnvio)}</span></div>
       <div class="cajita-detalle"><span class="nombre-cajita">Viandas</span><span class="valor-cajita">${escHtml(totalViandas)}</span></div>
     </div>`;

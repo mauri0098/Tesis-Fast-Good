@@ -50,8 +50,8 @@ function abrirFinalizarPedido() {
 
   const hayPersonalizado = todosLosPlatos.filter((plato) => plato.personalizado).length > 0;
   const primera = primeraFechaEntrega(hayPersonalizado);
-  let aclaracionFecha = { true: ' (por los platos personalizados: hay un día de producción en el medio)', false: '' }[hayPersonalizado];
-  aclaracionFecha = { true: ' (los pedidos de la heladera hechos desde las ' + HORA_CORTE + ' h se entregan desde el próximo día hábil)', false: aclaracionFecha }[primera.pasoElCorte];
+  let aclaracionFecha = ' (siempre hay un día de producción en el medio)';
+  aclaracionFecha = { true: ' (los pedidos hechos desde las ' + HORA_CORTE + ' h cuentan como pedidos de mañana)', false: aclaracionFecha }[primera.pasoElCorte];
   const campoFecha = document.getElementById('campo-fecha');
   campoFecha.min = fechaLocalISO(primera.fecha);
   const fechaQueNoAlcanza = campoFecha.value !== '' && campoFecha.value < campoFecha.min;
@@ -155,7 +155,7 @@ function validarFormulario() {
     ],
     'error-fecha': [
       { estaMal: fecha === '', mensaje: 'Elegí la fecha de entrega.' },
-      { estaMal: !esDiaHabil(parseFechaLocal(fecha)), mensaje: 'Ese día no entregamos (feriado o fin de semana). Elegí otro.' },
+      { estaMal: !esDiaHabil(parseFechaLocal(fecha)), mensaje: 'Ese día no entregamos (domingos, lunes y feriados). Elegí otro.' },
       { estaMal: fecha < campoFecha.min, mensaje: 'La primera fecha posible es el ' + primeraFecha + '.' }
     ],
     'error-pago': [
@@ -384,7 +384,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('error-fecha').textContent = '';
     const diaSinEntrega = campoFecha.value !== '' && !esDiaHabil(parseFechaLocal(campoFecha.value));
     if (diaSinEntrega) {
-      document.getElementById('error-fecha').textContent = 'Ese día no entregamos (feriado o fin de semana). Elegí otro.';
+      document.getElementById('error-fecha').textContent = 'Ese día no entregamos (domingos, lunes y feriados). Elegí otro.';
       campoFecha.value = '';
     }
   });

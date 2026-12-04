@@ -174,6 +174,75 @@
     </div>
   </div>
 
+  <!-- (03/12) VENTANA "PERSONALIZAR" un plato: se va a abrir con el lápiz de cada plato (diseño "diseno-personalizar").
+       En compu, una ventana centrada de 540 px; en el celu, una hoja que sube desde abajo.
+       Por ahora es SOLO el diseño: todavía no hay JavaScript que la abra ni la llene (el nombre del plato, "Tenés N",
+       la cantidad, "Va a quedar" y el texto del botón los va a escribir cargarPedido.js, con textContent). -->
+  <div id="ventanaPersonalizar" class="modal-fondo fondo-personalizar" hidden>
+    <div class="ventana ventana-personalizar" role="dialog" aria-modal="true" aria-labelledby="personalizarTitulo">
+      <div class="ventana-cabecera cabecera-personalizar">
+        <div>
+          <p class="rotulo-personalizar">Personalizar</p>
+          <!-- Ej: "F2 · Pollito teriyaki con spaghettis" -->
+          <h2 id="personalizarTitulo" class="ventana-titulo titulo-personalizar"></h2>
+        </div>
+        <button type="button" class="boton-cerrar" data-accion="cerrar-personalizar" aria-label="Cerrar">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg>
+        </button>
+      </div>
+
+      <div class="ventana-cuerpo cuerpo-personalizar">
+        <!-- "¿Qué le sacamos?": la lista fija, igual para todos los platos (el servidor va a tener la misma lista).
+             Al tocar un chip, el JS le cambia aria-pressed a "true" (se pinta y muestra ✓) o a "false" -->
+        <div>
+          <p class="pregunta-personalizar">¿Qué le sacamos?<small>Tocá las que quieras</small></p>
+          <div id="personalizarOpciones" class="chips-personalizar" role="group" aria-label="Qué le sacamos">
+            <button type="button" class="chip-personalizar" data-opcion="Sin sal" aria-pressed="false">Sin sal</button>
+            <button type="button" class="chip-personalizar" data-opcion="Sin pimienta" aria-pressed="false">Sin pimienta</button>
+            <button type="button" class="chip-personalizar" data-opcion="Sin picante" aria-pressed="false">Sin picante</button>
+            <button type="button" class="chip-personalizar" data-opcion="Sin cebolla" aria-pressed="false">Sin cebolla</button>
+            <button type="button" class="chip-personalizar" data-opcion="Sin ajo" aria-pressed="false">Sin ajo</button>
+            <button type="button" class="chip-personalizar" data-opcion="Sin morrón" aria-pressed="false">Sin morrón</button>
+            <button type="button" class="chip-personalizar" data-opcion="Sin lácteos" aria-pressed="false">Sin lácteos</button>
+            <button type="button" class="chip-personalizar" data-opcion="Sin condimentos" aria-pressed="false">Sin condimentos</button>
+          </div>
+        </div>
+
+        <!-- "Describilo (opcional)": hasta 80 letras -->
+        <div class="describir-personalizar">
+          <label for="personalizarTexto">Describilo <span class="opcional-personalizar">(opcional)</span></label>
+          <input id="personalizarTexto" class="casillero-personalizar" type="text" maxlength="80" autocomplete="off" placeholder="Ej: sin morrón, poca salsa…">
+        </div>
+
+        <!-- La vista previa (se ve cuando hay algo elegido o escrito). Ej: "Pollito teriyaki sin picante, sin ajo, poca salsa" -->
+        <p id="personalizarQueda" class="queda-personalizar" hidden>Va a quedar: <b id="personalizarQuedaTexto"></b></p>
+
+        <!-- "¿Cuántas viandas así?": mínimo 1 -->
+        <div class="cuantas-personalizar">
+          <p>¿Cuántas viandas así?<small id="personalizarTenes">Tenés 1 de este plato</small></p>
+          <div class="paso-personalizar">
+            <button type="button" data-accion="menos-personalizar" aria-label="Una vianda menos" disabled>−</button>
+            <output id="personalizarCantidad" aria-live="polite">1</output>
+            <button type="button" data-accion="mas-personalizar" aria-label="Una vianda más">+</button>
+          </div>
+        </div>
+
+        <!-- (03/12) Sin "llega 1 día más tarde": con la regla de hoy, todo pedido ya tiene su día de producción -->
+        <p class="aviso-personalizar">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>
+          <span>Se cocina aparte y cuesta lo mismo.</span>
+        </p>
+      </div>
+
+      <!-- El pie: "Cancelar" (solo en compu) y el botón principal, apagado hasta que se elija o se escriba algo.
+           Su texto lo va a cambiar el JS: "Personalizar 1 vianda" / "Personalizar 2 viandas" -->
+      <div class="ventana-pie pie-personalizar">
+        <button type="button" class="boton-secundario boton-cancelar-personalizar" data-accion="cerrar-personalizar">Cancelar</button>
+        <button type="button" id="botonPersonalizarConfirmar" class="boton-confirmar-personalizar" disabled>Elegí o describí qué cambiar</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/compartido/global.js"></script>
   <script src="/compartido/fechas.js"></script>
   <script src="/pantallas/pedidos/cargarPedido.js"></script>

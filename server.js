@@ -197,8 +197,10 @@ async function verificarStockPedido(pedidoId) {
 // ─────────────────────────────────────────────────────────────────────────────
 // descontarStockPedido → descuenta, una sola vez y todo junto, los insumos de lo que cocinó la cocina
 // ENTRADA: pedidoId (el pedido que pasa a 3 o 4) e idUsuario (quién lo pasa: sale del token)
-// SALIDA:  null si salió bien (o si ya estaba descontado) · { status: 409, error } si falta un insumo o el
-//          pedido no se puede (anulado, no existe) · { status: 500, error } si falló la base
+// SALIDA:  (03/12) { avisos: [...] } si salió bien (o si ya estaba descontado): avisos = los insumos que quedaron en
+//          negativo (sql/insumos_pedido_negativo.sql; [] si alcanzó todo) · { status: 409, error } si el pedido no se
+//          puede (anulado, no existe; o "Stock insuficiente" con la función vieja) · { status: 500, error } si falló la base.
+//          Para saber si falló: ¿tiene status? (el que salió bien no lo tiene)
 // Ej: 8 fideos de heladera + 2 "sin sal" al pasar a 3 → harina integral −600 g y huevo −4 u, con id_pedido
 //     y el motivo de siempre ("Consumo por producción pedido #250"). Si después pasa a 4: no descuenta otra vez.
 // La hace la base (descontar_insumos_pedido, sql/insumos_pedido.sql): candado al pedido y a los insumos,
@@ -221,7 +223,7 @@ async function descontarStockPedido(pedidoId, idUsuario) {
       return { status: 409, error: data?.error || 'No se pudieron descontar los insumos del pedido' };
     }
 
-    return null;                                                  // descontó (o ya estaba descontado)
+    return { avisos: data.avisos || [] };                         // descontó (o ya estaba descontado). (03/12) || []: la función vieja no manda avisos
   } catch (error) {                                               // si algo falló de golpe...
     console.error('ERROR REAL DEL SERVIDOR en descontarStockPedido:', error);
     return { status: 500, error: MENSAJE_ERROR_INTERNO };
@@ -442,6 +444,7 @@ app.get('/api/cocina/tareas', requireAuth, requireRol(2, 6, 5, 1), async (req, r
       observaciones,
       id_estado,
       pedido_detalles (
+        id,
         id_producto,
         cantidad,
         precio_unitario,
@@ -558,7 +561,7 @@ app.post('/api/pedidos', limitePedidos, async (req, res) => {
   const entrega = fechas.parseFechaLocal(fecha_entrega);
   const primeraFecha = fechas.fechaLocalISO(fechas.sumarDiasHabiles(hoyArgentina(), 2));
   if (!fechas.esDiaHabil(entrega)) {
-    return res.status(400).json({ error: 'La fecha de entrega tiene que ser un día hábil (de lunes a viernes, sin feriados)' });
+    return res.status(400).json({ error: 'Ese día no entregamos: las entregas son de martes a sábado (sin feriados)' });
   }
   if (fecha_entrega < primeraFecha) {
     return res.status(400).json({
@@ -661,7 +664,7 @@ app.post('/api/pedidos', limitePedidos, async (req, res) => {
 // Reglas del pedido de COMBOS (POST /api/pedidos-combos)
 const MAXIMO_COMBOS_POR_PEDIDO       = 10;  // la base controla lo mismo (crear_pedido_combos)
 const LARGO_MAXIMO_EMAIL             = 100; // la columna pedidos.cliente_email no acepta más
-// Las reglas de la fecha de entrega (HORA_CORTE = 21, DIAS_HABILES_ENTREGA = 0 y DIAS_HABILES_CON_PERSONALIZADO = 2)
+// Las reglas de la fecha de entrega (30/11: corte a las 18, un día de producción para todo pedido, entregas de martes a sábado)
 // y la cuenta de la primera fecha (primeraFechaEntrega) están en fechas.js (25/10): las usan la web y este servidor,
 // así son siempre las mismas.
 
@@ -760,22 +763,21 @@ app.post('/api/pedidos-combos', limitePedidos, async (req, res) => {
   if (emailInvalido) return res.status(400).json({ error: `El email admite hasta ${LARGO_MAXIMO_EMAIL} caracteres` });
 
   // 7. Fecha de entrega: obligatoria, que exista de verdad (leerFechaPara rechaza, por ejemplo, 2026-02-30),
-  //    día hábil y (24/10) desde hoy si todo sale de la heladera, o 2 días hábiles después si hay algún personalizado
-  //    (un día de producción en el medio). 25/10: con el horario de corte: un pedido solo de heladera hecho desde las
-  //    21:00 ya no es para hoy. Todo con la hora de Argentina (primeraFechaEntrega, fechas.js), nunca la de este servidor.
+  //    día de entrega (30/11: martes a sábado) y no antes de la primera posible: todo pedido tiene un día de producción
+  //    en el medio (se pide el martes → se produce el miércoles → se entrega el jueves) y lo pedido desde las 18:00
+  //    cuenta como de mañana. Todo con la hora de Argentina (primeraFechaEntrega, fechas.js), nunca la de este servidor.
   if (!leerFechaPara(fecha_entrega)) {
     return res.status(400).json({ error: 'La fecha de entrega es obligatoria (formato AAAA-MM-DD)' });
   }
   if (!fechas.esDiaHabil(fechas.parseFechaLocal(fecha_entrega))) {
-    return res.status(400).json({ error: 'La fecha de entrega tiene que ser un día hábil (de lunes a viernes, sin feriados)' });
+    return res.status(400).json({ error: 'Ese día no entregamos: las entregas son de martes a sábado (sin feriados)' });
   }
-  // El primer día que se acepta. Ej: hoy sábado y todo de heladera → el lunes · hoy martes con un "sin sal" → el jueves
-  //     · hoy lunes a las 21:01, todo de heladera → el martes (pasoElCorte: true)
+  // El primer día que se acepta (30/11). Ej: hoy martes 10:00 → el jueves · hoy martes 19:00 → el viernes (pasoElCorte: true)
+  //     · hoy viernes, sábado o domingo → el martes
   const primera = fechas.primeraFechaEntrega(hayPersonalizado);  // { fecha, pasoElCorte }, con el día y la hora de Argentina
-  // Por qué no se puede antes (para el mensaje): por los personalizados, o porque pasó la hora de corte
-  let aclaracionFecha = '';
-  if (hayPersonalizado) aclaracionFecha = ' (por los platos personalizados: hay un día de producción en el medio)';
-  if (primera.pasoElCorte) aclaracionFecha = ` (los pedidos de la heladera hechos desde las ${fechas.HORA_CORTE} h se entregan desde el próximo día hábil)`;
+  // Por qué no se puede antes (para el mensaje): siempre hay un día de producción, y desde las 18 cuenta como de mañana
+  let aclaracionFecha = ' (siempre hay un día de producción en el medio)';
+  if (primera.pasoElCorte) aclaracionFecha = ` (los pedidos hechos desde las ${fechas.HORA_CORTE} h cuentan como pedidos de mañana)`;
   const primeraFecha = fechas.fechaLocalISO(primera.fecha);                                         // la primera que se acepta
   const primeraFechaTexto = fechas.fechaDDMMAAAA(fechas.parseFechaLocal(primeraFecha));             // como "21/10/2026"
   if (fecha_entrega < primeraFecha) {                             // "AAAA-MM-DD" se puede comparar como texto
@@ -860,26 +862,40 @@ app.post('/api/pedidos-combos', limitePedidos, async (req, res) => {
 // no cambia más de estado ni se cobra.
 // =============================================================================
 const FORMATO_FECHA = /^\d{4}-\d{2}-\d{2}$/;                      // una fecha AAAA-MM-DD (ej: 2026-10-16)
+const TOPE_POR_CONSULTA = 1000;                                    // (02/12) Supabase manda como mucho 1000 filas por consulta
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/pedidos → los pedidos, del más nuevo al más viejo (pantalla Consultar Pedidos)
-// ENTRADA: ?desde=AAAA-MM-DD y ?hasta=AAAA-MM-DD (opcionales: filtran por fecha_pedido, en días de Argentina)
+// ENTRADA: ?desde=AAAA-MM-DD y ?hasta=AAAA-MM-DD (opcionales: filtran por fecha_pedido, en días de Argentina; los usan Reportes y el test)
+//          (02/12) ?entrega_desde=AAAA-MM-DD y ?entrega_hasta=AAAA-MM-DD (opcionales: filtran por fecha_entrega; los usa
+//          Consultar Pedidos para pedir solo lo que muestra, así no baja todos los pedidos)
 // SALIDA:  [{ id, fecha_pedido, fecha_entrega, total, metodo_pago, pagado, cliente_nombre, …, id_estado,
 //            estados, barrios, pedido_detalles: [...], pedido_combos: [...] }] · 400 si una fecha es inválida · 500
 // Ej: GET /api/pedidos → [{ id: 250, cliente_nombre: 'PRUEBA – NO PREPARAR', total: 137000, id_estado: 1, … }]
+//     GET /api/pedidos?entrega_desde=2026-11-02 → solo los que se entregan del 02/11 en adelante
 // fecha_pedido está en UTC: un pedido de las 22 h del 30/09 es 01:00 UTC del 01/10; por eso se compara con -03:00.
-// Ojo: Supabase manda como mucho 1000 pedidos por consulta (anotado en pendientes: falta paginar).
+// Ojo: Supabase manda como mucho 1000 pedidos por consulta. (02/12) Consultar Pedidos pide por fecha de entrega y,
+// si le llegan 1000, avisa "Hay demasiados pedidos: elegí una fecha".
 // ─────────────────────────────────────────────────────────────────────────────
 app.get('/api/pedidos', requireAuth, requireRol(6, 5, 1), async (req, res) => {
   const desde = req.query.desde;                                  // desde qué día (o nada)
   const hasta = req.query.hasta;                                  // hasta qué día (o nada)
+  const entregaDesde = req.query.entrega_desde;                   // (02/12) desde qué día de ENTREGA (o nada)
+  const entregaHasta = req.query.entrega_hasta;                   // (02/12) hasta qué día de entrega (o nada)
 
   // 1. Las fechas, si vienen, con el formato AAAA-MM-DD
   const fechaInvalida = (desde && !FORMATO_FECHA.test(desde)) || (hasta && !FORMATO_FECHA.test(hasta));
   if (fechaInvalida) return res.status(400).json({ error: 'Las fechas deben tener el formato AAAA-MM-DD' });
+  // (02/12) ¿alguna fecha de entrega vino mal escrita? SÍ: "2-12-2026" · NO: "2026-12-02" o no vino
+  const entregaInvalida = (entregaDesde && !FORMATO_FECHA.test(entregaDesde)) || (entregaHasta && !FORMATO_FECHA.test(entregaHasta));
+  if (entregaInvalida) {
+    return res.status(400).json({ error: 'Las fechas de entrega deben tener el formato AAAA-MM-DD' });
+  }
 
   try {
-    // 2. Los pedidos con su estado, su barrio, sus platos y sus combos
+    // 2. Los pedidos con su estado, su barrio, sus platos y sus combos.
+    //    (02/12) Se arma en una función porque, con "desde / hasta", se pide varias veces (de a 1000: parte 4)
+    const armarConsulta = () => {
     let consulta = supabase                                       // arma el pedido a la base...
       .from('pedidos')                                            // ...la tabla de pedidos...
       .select(`
@@ -921,16 +937,44 @@ app.get('/api/pedidos', requireAuth, requireRol(6, 5, 1), async (req, res) => {
           combos ( nombre )
         )
       `)                                                          // ...con todo lo que muestra la grilla
-      .order('fecha_pedido', { ascending: false });               // del más nuevo al más viejo
+      .order('fecha_pedido', { ascending: false })                // del más nuevo al más viejo
+      .order('id', { ascending: false });                         // (02/12) y si empatan, por número: así las tandas de 1000 no se pisan
 
     // 3. El filtro de fechas, si vino (días de Argentina)
     if (desde) consulta = consulta.gte('fecha_pedido', `${desde}T00:00:00${OFFSET_ARGENTINA}`);   // desde las 00:00
     if (hasta) consulta = consulta.lte('fecha_pedido', `${hasta}T23:59:59.999${OFFSET_ARGENTINA}`);  // hasta las 23:59
+    // (02/12) El filtro por fecha de ENTREGA (es una fecha sola, sin hora: se compara tal cual)
+    if (entregaDesde) {
+      consulta = consulta.gte('fecha_entrega', entregaDesde);
+    }
+    if (entregaHasta) {
+      consulta = consulta.lte('fecha_entrega', entregaHasta);
+    }
+    return consulta;
+    };
 
-    const { data, error } = await consulta;                       // se hace la consulta
-    if (error) return errorInterno(res, error);                   // si falló la base: 500 con un mensaje simple
+    // 4. (02/12) Con "desde / hasta" (Inicio y Reportes: SUMAN las ventas) se traen TODOS, de a 1000 (el tope de
+    //    Supabase), así las cuentas nunca dan de menos. Ej: 1.500 pedidos → del 0 al 999, del 1000 al 1999 (vienen 500) → fin.
+    //    Sin "desde / hasta" (Consultar Pedidos, por fecha de entrega) va una sola tanda: la pantalla avisa si llegan 1000.
+    const sumanTodos = Boolean(desde || hasta);
+    // ¿hay que traerlos todos? NO: Consultar Pedidos → una sola consulta · SÍ: Inicio → sigue abajo, de a 1000
+    if (!sumanTodos) {
+      const { data, error } = await armarConsulta();              // se hace la consulta
+      if (error) return errorInterno(res, error);                 // si falló la base: 500 con un mensaje simple
+      return res.json(data);                                      // la lista de pedidos
+    }
+    let todos = [];
+    let inicio = 0;
+    let quedanMas = true;
+    while (quedanMas) {                                           // mientras la última tanda vino llena…
+      const { data, error } = await armarConsulta().range(inicio, inicio + TOPE_POR_CONSULTA - 1);  // ej: (1000, 1999)
+      if (error) return errorInterno(res, error);
+      todos = todos.concat(data);                                 // concat = se suman a la lista
+      quedanMas = data.length === TOPE_POR_CONSULTA;              // si vinieron 1000 justos, puede haber más
+      inicio = inicio + TOPE_POR_CONSULTA;
+    }
 
-    res.json(data);                                               // la lista de pedidos
+    res.json(todos);                                              // la lista de pedidos, completa
   } catch (e) {                                                   // si algo falló de golpe...
     errorInterno(res, e);                                         // ...500 con un mensaje simple
   }
@@ -1051,8 +1095,9 @@ function pesosACentavos(monto) {
 // ENTRADA: el número de pedido en la dirección y { metodo_pago, monto_efectivo, monto_transferencia,
 //          monto_tarjeta, pago_anticipado } en el body (los montos solo cuentan en el Mixto)
 // SALIDA:  { mensaje: 'Método de pago actualizado', pedido } · 400 datos inválidos · 404 no existe
-//          · 409 si está anulado · 500
+//          · 409 si está anulado, o (02/12) si ya se cobró · 500
 // Ej: pedido #250 de $137.000 en Mixto con 68.500 + 68.500 → guarda los dos montos y 0 en tarjeta.
+//     (02/12) #251 ya cobrado por Transferencia → 409 'Este pedido ya se cobró con Transferencia…'
 //     Con 68.500 + 60.000 → 400 'La suma de los montos ($128500) debe ser igual al total del pedido ($137000).'
 // Los montos se controlan contra el total de la BASE, nunca contra el que manda la pantalla. Siempre se
 // escriben los tres montos (los que no corresponden en 0). pago_anticipado solo puede ser true con Efectivo.
@@ -1078,12 +1123,20 @@ app.put('/api/pedidos/:id/pago', requireAuth, requireRol(6, 5, 1), async (req, r
     // 3. El pedido tiene que existir y no estar anulado. El total sale de la base.
     const { data: pedido, error: errLectura } = await supabase
       .from('pedidos')
-      .select('id, total, id_estado')
+      .select('id, total, id_estado, metodo_pago, pagado, transferencia_confirmada')
       .eq('id', id)
       .maybeSingle();
     if (errLectura) return errorInterno(res, errLectura);
     if (!pedido) return res.status(404).json({ error: 'Pedido no encontrado' });
     if (pedido.id_estado === ESTADO_ANULADO) return res.status(409).json({ error: 'Un pedido anulado no se puede cobrar' });
+    // (02/12) ¿ya se cobró? SÍ: la transferencia ya llegó (pagado, o la del Mixto confirmada) → el método no se cambia
+    //         · NO: todavía no se cobró → se puede cambiar
+    const yaCobrado = pedido.pagado === true || pedido.transferencia_confirmada === true;
+    if (yaCobrado) {
+      return res.status(409).json({
+        error: `Este pedido ya se cobró con ${pedido.metodo_pago}: el método de pago no se puede cambiar. Si hace falta, anulá el pedido y cargalo de nuevo.`
+      });
+    }
 
     // 4. El Mixto: sin tarjeta, los dos montos mayores a 0 y que sumen justo el total (en centavos)
     const totalCent = pesosACentavos(pedido.total);               // el total de la base
@@ -1147,6 +1200,147 @@ app.put('/api/pedidos/:id/pago', requireAuth, requireRol(6, 5, 1), async (req, r
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+// (02/12) PUT /api/pedidos/:id/datos → "Editar pedido" (Consultar Pedidos): cambia los datos del cliente y la entrega.
+//          Los platos, el total, el estado y el usuario NO se tocan (para cambiar platos, se anula y se carga de nuevo).
+//          El pago se sigue guardando con PUT /api/pedidos/:id/pago.
+//          (Va acá en server.js hasta que pedidos se mude al MVC.)
+// ENTRADA: el número de pedido en la dirección y en el body { cliente_nombre, cliente_telefono, cliente_email,
+//          tipo_entrega, cliente_direccion, observaciones, fecha_entrega }
+// SALIDA:  200 { mensaje: 'Datos del pedido actualizados', pedido } · 400 datos inválidos · 404 no existe
+//          · 409 anulado o entregado, o la fecha cambió y ya no está Registrado · 500
+// Ej: #250 Registrado, fecha 2026-12-05 → 200 · #251 En Preparación con otra fecha → 409 'La fecha solo se puede
+//     cambiar mientras el pedido está Registrado…' · sin nombre → 400 'Falta el nombre'
+// La fecha nueva sigue las reglas de siempre (fechas.js): de martes a sábado y no antes de la primera posible
+// si se pidiera ahora (día de producción y corte de las 18).
+// ─────────────────────────────────────────────────────────────────────────────
+const ESTADO_REGISTRADO = 1;
+const ESTADO_ENTREGADO = 4;
+app.put('/api/pedidos/:id/datos', requireAuth, requireRol(6, 5, 1), async (req, res) => {
+  // 1. LEER: el número de la dirección y los datos del body (el usuario no se toca)
+  const id = Number(req.params.id);
+  const datos = req.body || {};
+  const esDelivery = datos.tipo_entrega === 'Delivery';
+
+  // 2. REVISAR
+  // 2a. ¿el número no es un entero válido? SÍ: "abc" · NO: 250
+  const idInvalido = !Number.isInteger(id) || id <= 0 || id > ENTERO_MAXIMO_BASE;
+  if (idInvalido) {
+    return res.status(400).json({ error: 'ID de pedido inválido' });
+  }
+  // 2b. ¿el tipo de entrega no es de la lista? SÍ: "Moto" · NO: "Delivery"
+  if (!TIPOS_ENTREGA.includes(datos.tipo_entrega)) {
+    return res.status(400).json({ error: 'Tipo de entrega inválido' });
+  }
+  // 2c. Los textos: [campo, nombre, largo máximo, obligatorio]. El primer problema corta.
+  const TEXTOS = [
+    ['cliente_nombre',    'El nombre',        100, true],
+    ['cliente_telefono',  'El teléfono',       30, true],
+    ['cliente_direccion', 'La dirección',     200, esDelivery],   // obligatoria solo con Delivery
+    ['cliente_email',     'El email',         100, false],
+    ['observaciones',     'Las notas',        500, false]
+  ];
+  let problemaTexto = '';
+  TEXTOS.forEach(([campo, nombre, maximo, obligatorio]) => {
+    const valor = datos[campo];
+    const noEsTexto = valor !== undefined && valor !== null && typeof valor !== 'string';
+    const texto = typeof valor === 'string' ? valor.trim() : '';
+    const falta = obligatorio && texto === '';
+    const muyLargo = texto.length > maximo;
+    // ¿ya hubo un problema? SÍ: no se pisa el primero · NO: se revisa este campo
+    if (problemaTexto) {
+      return;                                                     // (return = este no se revisa: sigue el próximo)
+    }
+    // ¿no es texto? SÍ: un número en el nombre · NO: "Luquitas"
+    if (noEsTexto) {
+      problemaTexto = `${nombre} no es válido`;
+      return;
+    }
+    // ¿falta y es obligatorio? SÍ: nombre vacío · NO: "Luquitas". Ej: "Falta el nombre" · "Falta la dirección"
+    if (falta) {
+      problemaTexto = `Falta ${nombre.toLowerCase()}`;
+      return;
+    }
+    // ¿es más largo de lo permitido? SÍ: un nombre de 150 letras · NO: "Luquitas"
+    if (muyLargo) {
+      problemaTexto = `${nombre} admite hasta ${maximo} caracteres`;
+    }
+  });
+  if (problemaTexto) {
+    return res.status(400).json({ error: problemaTexto });
+  }
+  // 2d. ¿la fecha no es una fecha de verdad? SÍ: "2026-02-30" · NO: "2026-12-05"
+  if (!leerFechaPara(datos.fecha_entrega)) {
+    return res.status(400).json({ error: 'La fecha de entrega es obligatoria (formato AAAA-MM-DD)' });
+  }
+
+  try {
+    // 3a. PEDIR: el pedido como está hoy (estado y fecha)
+    const { data: pedido, error: errLectura } = await supabase
+      .from('pedidos')
+      .select('id, id_estado, fecha_entrega')
+      .eq('id', id)
+      .maybeSingle();
+
+    // 4a. RESPONDER si no se puede editar
+    if (errLectura) return errorInterno(res, errLectura);
+    if (!pedido) return res.status(404).json({ error: 'Pedido no encontrado' });
+    const noSeEdita = pedido.id_estado === ESTADO_ANULADO || pedido.id_estado === ESTADO_ENTREGADO;
+    // ¿está anulado o entregado? SÍ: #240 entregado ayer · NO: #250 Registrado
+    if (noSeEdita) {
+      return res.status(409).json({ error: 'Un pedido anulado o entregado no se puede editar' });
+    }
+    // La fecha: solo si cambió, y entonces el pedido tiene que estar Registrado y cumplir las reglas de hoy
+    const cambioLaFecha = datos.fecha_entrega !== pedido.fecha_entrega;
+    const fechaBloqueada = cambioLaFecha && (pedido.id_estado || ESTADO_REGISTRADO) !== ESTADO_REGISTRADO;
+    // ¿cambió la fecha y ya pasó a producción? SÍ: #251 En Preparación · NO: Registrado, o la fecha es la misma
+    if (fechaBloqueada) {
+      return res.status(409).json({ error: 'La fecha solo se puede cambiar mientras el pedido está Registrado (ya pasó a producción)' });
+    }
+    const noEsDiaDeEntrega = cambioLaFecha && !fechas.esDiaHabil(fechas.parseFechaLocal(datos.fecha_entrega));
+    // ¿la fecha nueva es domingo, lunes o feriado? SÍ: lunes 07/12 · NO: martes 08/12
+    if (noEsDiaDeEntrega) {
+      return res.status(400).json({ error: 'Ese día no entregamos: las entregas son de martes a sábado (sin feriados)' });
+    }
+    const primera = fechas.fechaLocalISO(fechas.primeraFechaEntrega(false).fecha);
+    const antesDeTiempo = cambioLaFecha && datos.fecha_entrega < primera;
+    // ¿la fecha nueva es antes de la primera posible? SÍ: hoy miércoles para el jueves · NO: para el viernes
+    if (antesDeTiempo) {
+      return res.status(400).json({ error: 'La primera fecha de entrega disponible es el ' + fechas.fechaDDMMAAAA(fechas.parseFechaLocal(primera)) });
+    }
+
+    // 3b. PEDIR: se guardan los datos (sin dirección si retira), solo si no lo anularon justo en el medio
+    const textoDe = campo => (typeof datos[campo] === 'string' ? datos[campo].trim() : '');
+    let direccion = '';
+    // ¿es Delivery? SÍ: se guarda la dirección · NO: retira en el local, sin dirección
+    if (esDelivery) {
+      direccion = textoDe('cliente_direccion');
+    }
+    const { data, error } = await supabase
+      .from('pedidos')
+      .update({
+        cliente_nombre:    textoDe('cliente_nombre'),
+        cliente_telefono:  textoDe('cliente_telefono'),
+        cliente_email:     textoDe('cliente_email'),
+        tipo_entrega:      datos.tipo_entrega,
+        cliente_direccion: direccion,
+        observaciones:     textoDe('observaciones'),
+        fecha_entrega:     datos.fecha_entrega
+      })
+      .eq('id', id)
+      .neq('id_estado', ESTADO_ANULADO)
+      .select()
+      .maybeSingle();
+
+    // 4b. RESPONDER
+    if (error) return errorInterno(res, error);
+    if (!data) return res.status(409).json({ error: 'Un pedido anulado o entregado no se puede editar' });  // lo anularon justo
+    res.json({ mensaje: 'Datos del pedido actualizados', pedido: data });
+  } catch (e) {
+    errorInterno(res, e);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // cambiarEstadoPedido → cambia el estado de un pedido, con lo que pide cada estado
 // ENTRADA: pedidoId, nuevoEstado (1, 2, 6, 3 o 4), idUsuario (quién lo cambia: sale del token) y, opcional,
 //          aunqueFaltenInsumos (24/10): true = al pasar a 2 no se revisan los insumos (la persona ya lo confirmó)
@@ -1169,8 +1363,15 @@ async function cambiarEstadoPedido(pedidoId, nuevoEstado, idUsuario, aunqueFalte
   // 2. A 6 (Por armar: la cocina terminó), 3 o 4: se descuentan los insumos, una sola vez por pedido (lo controla
   //    la base: si ya se descontaron, no hace nada). (05/11) Antes era solo a 3 o 4.
   const descuentaInsumos = nuevoEstado === ESTADO_POR_ARMAR || nuevoEstado === 3 || nuevoEstado === 4;
-  const errorDescuento = descuentaInsumos ? await descontarStockPedido(pedidoId, idUsuario) : null;
-  if (errorDescuento) return errorDescuento;                      // ya viene armado: { status: 409 o 500, error }
+  //    (03/12) Si un insumo no alcanza, se descuenta igual (queda en negativo) y vuelve en avisos.
+  let avisosInsumos = [];
+  if (descuentaInsumos) { // ¿hay que descontar? SÍ: pasa a 6, 3 o 4 · NO: pasa a 1 o 2
+    const descuento = await descontarStockPedido(pedidoId, idUsuario);
+    if (descuento.status) {
+      return descuento;                                           // ya viene armado: { status: 409 o 500, error }
+    }
+    avisosInsumos = descuento.avisos;
+  }
 
   // 3. Cambia el estado SOLO si el pedido no está anulado (.neq = "distinto de"). Las rutas ya lo
   //    controlan antes; esto es por si alguien lo anula justo en el medio: así no "revive".
@@ -1186,14 +1387,14 @@ async function cambiarEstadoPedido(pedidoId, nuevoEstado, idUsuario, aunqueFalte
   if (!data) return { status: 409, error: 'Un pedido anulado no cambia de estado' };  // no cambió nada: está anulado
 
   // 4. Solo a 3: todos los platos quedan listos (la cocina deja de verlos). Si es otro estado, ya está.
-  if (nuevoEstado !== 3) return { status: 200, pedido: data };
+  if (nuevoEstado !== 3) return { status: 200, pedido: data, avisos: avisosInsumos };
   const { error: errListo } = await supabase
     .from('pedido_detalles')
     .update({ listo: true })
     .eq('id_pedido', pedidoId);
   // El estado ya cambió, que es lo importante: el pedido sale de cocina igual. Solo se registra.
   if (errListo) console.error('[ESTADO] no se pudieron marcar los platos como listos:', errListo);
-  return { status: 200, pedido: data };                           // el pedido como quedó
+  return { status: 200, pedido: data, avisos: avisosInsumos };    // el pedido como quedó (y los insumos que quedaron en negativo)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1374,29 +1575,46 @@ app.put('/api/pedidos/:pedidoId/estado', requireAuth, requireRol(6, 5, 1, 3), as
     if (resultado.error) return res.status(resultado.status).json({ error: resultado.error });
 
     // (05/11) todo_de_heladera: true = pasó directo a "Por armar" (Consultar Pedidos lo avisa)
-    res.json({ mensaje: 'Estado actualizado', pedido: resultado.pedido, todo_de_heladera: todoDeHeladera });
+    // (03/12) avisos: los insumos que quedaron en negativo al pasar a Por armar (Consultar Pedidos los muestra)
+    res.json({ mensaje: 'Estado actualizado', pedido: resultado.pedido, todo_de_heladera: todoDeHeladera, avisos: resultado.avisos });
   } catch (e) {
     errorInterno(res, e);
   }
 });
 
-// PUT /api/pedidos/:id/listo-cocinero → el cocinero logueado marca SUS platos del pedido como listos ("✓ Cocinado").
-// El cocinero sale del JWT, no del body.
-// (05/11) Cuando ya no queda ningún plato sin hacer (de nadie), se descuentan los insumos y el pedido pasa a
-// 6 "Por armar". "Listo para Entregar" lo pone el Armado (POST /api/pedidos/:id/armado). El Armado no los descuenta
-// dos veces (lo controla la base).
-// Si falta stock, los platos quedan listos, el pedido sigue en 2 y se avisa: el administrador compra lo que falta
-// y lo pasa a mano a "Por armar" en Consultar pedidos (ahí se descuentan).
-// 25/10: "sus platos" son los que le tocan y los que no tienen a nadie (platoVisibleParaCocinero, la regla de "Para stock").
+// ─────────────────────────────────────────────────────────────────────────────
+// PUT /api/pedidos/:id/listo-cocinero → "✓ Cocinado" de UN plato (03/12: antes marcaba todos los platos del cocinero de golpe)
+// ENTRADA: el pedido en la dirección y { id_detalle } en el body (el renglón del plato). El cocinero sale del token.
+// SALIDA:  · faltan otros platos → 200 { completo: false, platos_pendientes: 3, mensaje }
+//          · era el último → se descuentan los insumos de TODO el pedido (una sola vez) y pasa a 6 "Por armar":
+//            200 { completo: true, mensaje, avisos: [{ nombre: 'Carne', falta: 700, unidad: 'g', … }] }
+//            avisos = los insumos que quedaron en NEGATIVO (sql/insumos_pedido_negativo.sql): pasa igual y se avisa
+//          · 400 datos inválidos · 403 el plato no es suyo · 404 no existe o no es de este pedido
+//          · 409 el pedido ya no está En Preparación, el plato ya estaba cocinado, o no se pudieron descontar los
+//            insumos (con la función vieja de la base: "Stock insuficiente…"; en ese caso el plato NO se marca) · 500
+// Ej: pedido #260 con 100 platos personalizados → cada "✓ Cocinado" marca su plato; el último pasa el pedido a 6.
+// "Sus platos": los que le tocan y los que no tienen a nadie (platoVisibleParaCocinero, la regla de "Para stock").
+// ─────────────────────────────────────────────────────────────────────────────
 app.put('/api/pedidos/:id/listo-cocinero', requireAuth, requireRol(2, 6, 5, 1), async (req, res) => {
-  const id = Number(req.params.id);                               // el pedido, de la dirección (Number: "12abc" no pasa)
-  const cocineroId = req.usuario.id;                              // el cocinero sale del token, nunca del body
+  // 1. LEER: el pedido de la dirección, el plato del body y el cocinero del token (nunca del body)
+  const id = Number(req.params.id);
+  const idDetalle = Number(req.body?.id_detalle);
+  const cocineroId = req.usuario.id;
 
-  if (!Number.isInteger(id) || id <= 0 || id > ENTERO_MAXIMO_BASE) {  // entero, mayor a 0 y que entre en la base
+  // 2. REVISAR
+  // ¿el pedido no es un entero válido? SÍ: "12abc" · NO: 260
+  const idInvalido = !Number.isInteger(id) || id <= 0 || id > ENTERO_MAXIMO_BASE;
+  if (idInvalido) {
     return res.status(400).json({ error: 'ID de pedido inválido' });
+  }
+  // ¿el plato no es un entero válido? SÍ: no vino · NO: 1534
+  const detalleInvalido = !Number.isInteger(idDetalle) || idDetalle <= 0 || idDetalle > ENTERO_MAXIMO_BASE;
+  if (detalleInvalido) {
+    return res.status(400).json({ error: 'Falta el plato que se cocinó' });
   }
 
   try {
+    // 3a. PEDIR: el pedido con sus platos (si están listos y de quién son)
     const { data: pedido, error: errLectura } = await supabase
       .from('pedidos')
       .select(`
@@ -1411,57 +1629,64 @@ app.put('/api/pedidos/:id/listo-cocinero', requireAuth, requireRol(2, 6, 5, 1), 
       .eq('id', id)
       .maybeSingle();
 
+    // 4a. RESPONDER si no se puede
     if (errLectura) return errorInterno(res, errLectura);
     if (!pedido) return res.status(404).json({ error: 'Pedido no encontrado' });
+    // ¿ya no está En Preparación? SÍ: lo pasaron a Por armar o lo anularon · NO: sigue en 2
     if (pedido.id_estado !== 2) {
       return res.status(409).json({ error: 'El pedido ya no está En Preparación' });
     }
-
     const detalles = pedido.pedido_detalles || [];
-    const mios = detalles.filter(d => d.productos && platoVisibleParaCocinero(d.productos, cocineroId));  // 25/10: también los de nadie
-    if (mios.length === 0) {
-      return res.status(403).json({ error: 'No tenés platos asignados en este pedido' });
+    const plato = detalles.find(detalle => detalle.id === idDetalle);   // find = el plato (o undefined)
+    // ¿el plato no es de este pedido? SÍ: un número de otro pedido · NO: es de este
+    if (!plato) {
+      return res.status(404).json({ error: 'Ese plato no es de este pedido' });
+    }
+    const esSuyo = Boolean(plato.productos) && platoVisibleParaCocinero(plato.productos, cocineroId);
+    // ¿el plato es de otro cocinero? SÍ: lo cocina Juan y tocó Marta · NO: es suyo o no tiene a nadie
+    if (!esSuyo) {
+      return res.status(403).json({ error: 'Ese plato no es tuyo' });
+    }
+    // ¿ya estaba cocinado? SÍ: lo tocaron dos veces · NO: todavía no
+    if (plato.listo) {
+      return res.status(409).json({ error: 'Ese plato ya estaba cocinado' });
     }
 
+    // Los OTROS platos del pedido que todavía no están cocinados (de cualquier cocinero)
+    const otrosSinCocinar = detalles.filter(detalle => detalle.id !== idDetalle && !detalle.listo).length;
+
+    // 3b/4b. Si quedan otros: se marca SOLO este plato y listo
+    if (otrosSinCocinar > 0) {
+      const { error: errListo } = await supabase
+        .from('pedido_detalles')
+        .update({ listo: true })
+        .eq('id', idDetalle)
+        .eq('id_pedido', id);
+      if (errListo) return errorInterno(res, errListo);
+      return res.json({
+        completo: false,
+        platos_pendientes: otrosSinCocinar,
+        mensaje: 'Plato cocinado. Faltan ' + otrosSinCocinar + ' platos de este pedido.'
+      });
+    }
+
+    // 3c. Era el ÚLTIMO: primero se descuentan los insumos de todo el pedido (una sola vez). Si un insumo no alcanza,
+    //     se descuenta igual (queda en negativo) y vuelve en avisos. Si falla, el plato NO se marca: se puede reintentar.
+    const descuento = await descontarStockPedido(id, cocineroId);
+    // ¿no se pudieron descontar? SÍ: la función vieja de la base ("Stock insuficiente…") o se cortó · NO: se descontaron
+    if (descuento.status) {
+      return res.status(descuento.status).json({ error: descuento.error });
+    }
+
+    // 3d. Se marca el plato
     const { error: errListo } = await supabase
       .from('pedido_detalles')
       .update({ listo: true })
-      .in('id', mios.map(d => d.id));
-
+      .eq('id', idDetalle)
+      .eq('id_pedido', id);
     if (errListo) return errorInterno(res, errListo);
 
-    // Platos de otros cocineros que todavía no están listos
-    const idsMios = new Set(mios.map(d => d.id));
-    const pendientes = detalles.filter(d => !idsMios.has(d.id) && !d.listo).length;
-
-    if (pendientes > 0) {
-      return res.json({
-        completo: false,
-        platos_pendientes: pendientes,
-        mensaje: 'Tus platos quedaron listos. Faltan platos de otros cocineros.'
-      });
-    }
-
-    // (05/11) Están todos los platos: se descuentan los insumos (queda anotado quién) y después pasa a 6 "Por armar".
-    // Ya no se llama a cambiarEstadoPedido(id, 3): eso pasaba el pedido a "Listo para Entregar".
-    const errorDescuento = await descontarStockPedido(id, cocineroId);
-    const faltaStock = errorDescuento !== null && errorDescuento.status === 409;
-    // ¿faltan insumos para descontar? SÍ: Huevo en −35 · NO: alcanzó (o ya estaba descontado)
-    if (faltaStock) {
-      return res.status(409).json({
-        completo: false,
-        platos_listos: true,
-        error: errorDescuento.error,
-        mensaje: 'Tus platos quedaron listos, pero faltan insumos para descontarlos. Avisale al administrador.'
-      });
-    }
-    // ¿falló la base? SÍ: se cortó la conexión · NO: salió bien
-    if (errorDescuento !== null) {
-      return res.status(errorDescuento.status).json({ error: errorDescuento.error, platos_listos: true });
-    }
-
-    // (05/11) Pasa a 6 "Por armar", SOLO si sigue en 2: si justo lo anularon o lo cambiaron, no lo "revive".
-    // maybeSingle: si no cambió ninguna fila, data viene vacío (no es un error).
+    // 3e. Pasa a 6 "Por armar", SOLO si sigue en 2: si justo lo anularon o lo cambiaron, no lo "revive".
     const { data: pasado, error: errEstado } = await supabase
       .from('pedidos')
       .update({ id_estado: ESTADO_POR_ARMAR })
@@ -1469,15 +1694,17 @@ app.put('/api/pedidos/:id/listo-cocinero', requireAuth, requireRol(2, 6, 5, 1), 
       .eq('id_estado', 2)                                         // solo si sigue En Preparación
       .select('id, id_estado')
       .maybeSingle();
+
+    // 4e. RESPONDER
     if (errEstado) return errorInterno(res, errEstado);
     // ¿no cambió nada? SÍ: lo anularon (o lo pasaron a otro estado) mientras tanto · NO: quedó "Por armar"
     if (!pasado) {
-      return res.status(409).json({ error: 'El pedido cambió mientras tanto: ya no está En Preparación', platos_listos: true });
+      return res.status(409).json({ error: 'El pedido cambió mientras tanto: ya no está En Preparación' });
     }
-
     res.json({
       completo: true,
-      mensaje: 'Pedido completo: pasa a Por armar.'
+      mensaje: 'Pedido completo: pasa a Por armar.',
+      avisos: descuento.avisos                                    // los insumos que quedaron en negativo ([] si alcanzó)
     });
   } catch (e) {
     errorInterno(res, e);
@@ -3741,8 +3968,17 @@ app.get('/api/barrios', async (req, res) => {
    API ENVÍOS (delivery del día, agrupado por barrio)
    ====================================================== */
 
+// (02/12) GET /api/envios?fecha=AAAA-MM-DD → los Delivery listos (3) o entregados (4) de ese día de entrega.
+//          Sin fecha ("Todos los envíos"): los de los últimos 30 días de entrega en adelante (antes: TODOS los de la
+//          historia, que crecen sin parar y se cortaban en 1000 sin avisar). La pantalla avisa si llegan 1000.
+const DIAS_ENVIOS_SIN_FECHA = 30;
 app.get('/api/envios', requireAuth, requireRol(6, 5, 1, 3), async (req, res) => {
   const { fecha } = req.query;
+  // ¿vino una fecha que no es una fecha de verdad? SÍ: "2026-02-30" → 400 · NO: "2026-12-04" o no vino
+  const fechaInvalida = Boolean(fecha) && !leerFechaPara(fecha);
+  if (fechaInvalida) {
+    return res.status(400).json({ error: 'La fecha tiene que tener el formato AAAA-MM-DD' });
+  }
 
   let query = supabase
     .from('pedidos')
@@ -3779,6 +4015,12 @@ app.get('/api/envios', requireAuth, requireRol(6, 5, 1, 3), async (req, res) => 
 
   if (fecha) {
     query = query.eq('fecha_entrega', fecha);
+  }
+  // (02/12) Sin fecha: desde hace 30 días (de Argentina). Ej: hoy 02/12 → entregas desde el 02/11
+  if (!fecha) {
+    const hoy = hoyArgentina();
+    const desde = fechas.fechaLocalISO(new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - DIAS_ENVIOS_SIN_FECHA));
+    query = query.gte('fecha_entrega', desde);
   }
 
   const { data, error } = await query;
@@ -3947,10 +4189,10 @@ app.post('/api/pedidos/:id/armado', requireAuth, requireRol(...ROLES_ARMADO), as
 
     // 8. (05/11) Los insumos de lo que cocinó la cocina: ya se descontaron al pasar a 6 (segundo control).
     //    Si ya se descontaron, la base no hace nada. Un pedido todo de heladera no descuenta nada.
-    const errorDescuento = await descontarStockPedido(id, req.usuario.id);
-    // ¿no se pudieron descontar? SÍ: falta Harina (409) o se cortó la base (500) · NO: se descontaron o ya estaban
-    if (errorDescuento !== null) {
-      return res.status(errorDescuento.status).json({ error: errorDescuento.error });
+    const descuento = await descontarStockPedido(id, req.usuario.id);
+    // ¿no se pudieron descontar? SÍ: pedido anulado (409) o se cortó la base (500) · NO: se descontaron o ya estaban
+    if (descuento.status) {
+      return res.status(descuento.status).json({ error: descuento.error });
     }
 
     // 9. Se guarda la marca Y el estado 3 juntos, en una sola actualización. Solo si sigue sin armar y en 6: si dos lo

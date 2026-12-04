@@ -11,6 +11,8 @@ let idPlatoPersonalizando = null;
 let filtroElegido = "todos";
 let tipoEntrega = "Retiro en local";
 let direccionParaSalir = "";
+let opcionesElegidas = [];
+let cantidadPersonalizar = 1;
 
 const pasoPlatos = document.getElementById("pasoPlatos");
 const contenedorPlanes = document.getElementById("selectPlanPedido");
@@ -46,6 +48,18 @@ const botonAceptar = document.getElementById("botonAceptarPedido");
 
 const ventanaSalir = document.getElementById("ventanaSalirSinGuardar");
 const botonSalir = document.getElementById("botonSalirSinGuardar");
+
+const ventanaPersonalizar = document.getElementById("ventanaPersonalizar");
+const tituloPersonalizar = document.getElementById("personalizarTitulo");
+const opcionesPersonalizar = document.getElementById("personalizarOpciones");
+const textoPersonalizar = document.getElementById("personalizarTexto");
+const quedaPersonalizar = document.getElementById("personalizarQueda");
+const quedaTextoPersonalizar = document.getElementById("personalizarQuedaTexto");
+const tenesPersonalizar = document.getElementById("personalizarTenes");
+const cantidadPersonalizarSalida = document.getElementById("personalizarCantidad");
+const botonPersonalizar = document.getElementById("botonPersonalizarConfirmar");
+
+const LARGO_MAXIMO_PERSONALIZADO = 150;
 
 async function traerPlanes() {
   try {
@@ -147,7 +161,7 @@ function renderizarCantidadProductos(cantidadProductos, contenedorCantidadProduc
   contenedorCantidadProductos.innerHTML = contenidoHTML;
 }
 
-function renderizarPlatos(platosFiltrados, hayLugar, idPlatoPersonalizando, contenedorPlatos) {
+function renderizarPlatos(platosFiltrados, hayLugar, contenedorPlatos) {
   if (platosFiltrados.length === 0) {
     contenedorPlatos.innerHTML = '<tr><td colspan="5" class="sin-resultados-platos">No hay platos con eso.</td></tr>';
     return;
@@ -206,20 +220,27 @@ function renderizarPlatos(platosFiltrados, hayLugar, idPlatoPersonalizando, cont
         <td><button type="button" class="boton-personalizar-plato" data-accion="lapiz" aria-label="Personalizar" title="Personalizar (ej: sin sal)"${sinPersonalizar}><svg aria-hidden="true"><use href="#icono-lapiz"></use></svg></button></td>
         <td class="celda-accion-plato">${botonesCantidad}</td>
       </tr>`;
-
-    if (plato.id === idPlatoPersonalizando) {
-      contenidoHTML += `
-      <tr class="renglon-personalizar" data-id-plato="${idPlato}">
-        <td colspan="5">
-          <div class="caja-personalizar">
-            <input type="text" class="campo campo-personalizar" placeholder="Ej: sin sal" maxlength="150" aria-label="Cómo lo quiere">
-            <button type="button" class="boton-agregar-personalizado" data-accion="personalizado" data-cuenta="1">Agregar</button>
-          </div>
-        </td>
-      </tr>`;
-    }
   });
   contenedorPlatos.innerHTML = contenidoHTML;
+}
+
+function armarPlatosDelResumen(platos) {
+  const juntos = {};
+  const enOrden = [];
+  platos.forEach((plato) => {
+    const clave = plato.producto_id + "|" + plato.personalizado;
+    if (juntos[clave]) {
+      juntos[clave].cantidad = juntos[clave].cantidad + plato.cantidad;
+      return;
+    }
+    let quien = plato.nombre;
+    if (plato.codigo_plato) {
+      quien = plato.codigo_plato;
+    }
+    juntos[clave] = { cantidad: plato.cantidad, quien: quien, personalizado: plato.personalizado };
+    enOrden.push(juntos[clave]);
+  });
+  return enOrden;
 }
 
 function renderizarPedido(combosDelPedido, comboEnArmado, totalElegido, contenedorPedido) {
@@ -228,13 +249,13 @@ function renderizarPedido(combosDelPedido, comboEnArmado, totalElegido, contened
 
   combosDelPedido.forEach((combo, indice) => {
     total = total + combo.precio;
-    const textoPlatos = combo.platos.map((plato) => {
+    const textoPlatos = armarPlatosDelResumen(combo.platos).map((plato) => {
       let aclaracion = "";
       if (plato.personalizado !== "") {
         aclaracion = " (" + plato.personalizado + ")";
       }
-      return plato.cantidad + " × " + plato.nombre + aclaracion;
-    }).join(", ");
+      return plato.cantidad + " × " + plato.quien + aclaracion;
+    }).join(" · ");
     const indiceCombo = escHtml(indice);
     const nombre = escHtml(combo.nombre);
     const precio = escHtml(Number(combo.precio).toLocaleString("es-AR"));
@@ -269,6 +290,60 @@ function renderizarPedido(combosDelPedido, comboEnArmado, totalElegido, contened
   faltaPedido.textContent = textoFalta;
   botonAgregarCombo.disabled = faltan !== 0;
   botonContinuar.disabled = combosDelPedido.length === 0;
+}
+
+function armarTextoPersonalizado(opciones, descripcion) {
+  const partes = opciones.map((opcion) => opcion.toLowerCase());
+  const descripcionLimpia = descripcion.trim();
+  if (descripcionLimpia !== "") {
+    partes.push(descripcionLimpia);
+  }
+  return partes.join(", ");
+}
+
+function renderizarPersonalizar(plato, opciones, descripcion, cantidad, lugar) {
+  opcionesPersonalizar.querySelectorAll("[data-opcion]").forEach((chip) => {
+    const estaElegida = opciones.includes(chip.dataset.opcion);
+    chip.setAttribute("aria-pressed", String(estaElegida));
+  });
+
+  const texto = armarTextoPersonalizado(opciones, descripcion);
+  const hayTexto = texto !== "";
+  quedaPersonalizar.hidden = !hayTexto;
+  quedaTextoPersonalizar.textContent = texto;
+
+  tenesPersonalizar.textContent = "Quedan " + lugar + " lugares en el combo";
+  cantidadPersonalizarSalida.textContent = cantidad;
+  ventanaPersonalizar.querySelector("[data-accion='menos-personalizar']").disabled = cantidad <= 1;
+  ventanaPersonalizar.querySelector("[data-accion='mas-personalizar']").disabled = cantidad >= lugar;
+
+  const esMuyLargo = texto.length > LARGO_MAXIMO_PERSONALIZADO;
+  let textoBoton = "Personalizar " + cantidad + " viandas";
+  if (cantidad === 1) {
+    textoBoton = "Personalizar 1 vianda";
+  }
+  if (!hayTexto) {
+    textoBoton = "Elegí o describí qué cambiar";
+  }
+  if (esMuyLargo) {
+    textoBoton = "Es muy largo: sacá alguna opción";
+  }
+  botonPersonalizar.textContent = textoBoton;
+  botonPersonalizar.disabled = !hayTexto || esMuyLargo;
+}
+
+function abrirPersonalizar(idPlato) {
+  const plato = platosDelCombo.find((platoDelCombo) => platoDelCombo.id === idPlato);
+  if (!plato) {
+    return;
+  }
+  idPlatoPersonalizando = idPlato;
+  opcionesElegidas = [];
+  cantidadPersonalizar = 1;
+  textoPersonalizar.value = "";
+  tituloPersonalizar.textContent = plato.codigo_plato + " · " + plato.nombre;
+  renderizarPersonalizar(plato, opcionesElegidas, "", cantidadPersonalizar, comboEnArmado.cantidad - totalElegido);
+  ventanaPersonalizar.hidden = false;
 }
 
 async function guardarPedido(datosPedido) {
@@ -343,7 +418,7 @@ function actualizarPantalla() {
   }
   const hayLugar = totalElegido < comboEnArmado.cantidad;
   const platosFiltrados = filtrarPlatos(platosDelCombo, buscadorPlatos.value, filtroElegido);
-  renderizarPlatos(platosFiltrados, hayLugar, idPlatoPersonalizando, contenedorPlatos);
+  renderizarPlatos(platosFiltrados, hayLugar, contenedorPlatos);
   cantidadTodos.textContent = filtrarPlatos(platosDelCombo, buscadorPlatos.value, "todos").length;
   cantidadConStock.textContent = filtrarPlatos(platosDelCombo, buscadorPlatos.value, "con-stock").length;
   cantidadElegidos.textContent = filtrarPlatos(platosDelCombo, buscadorPlatos.value, "elegidos").length;
@@ -401,16 +476,7 @@ contenedorPlatos.addEventListener("click", (evento) => {
   const accion = boton.dataset.accion;
 
   if (accion === "lapiz") {
-    let platoParaAbrir = idPlato;
-    if (idPlatoPersonalizando === idPlato) {
-      platoParaAbrir = null;
-    }
-    idPlatoPersonalizando = platoParaAbrir;
-    actualizarPantalla();
-    const casillero = contenedorPlatos.querySelector(".campo-personalizar");
-    if (casillero) {
-      casillero.focus();
-    }
+    abrirPersonalizar(idPlato);
     return;
   }
 
@@ -418,19 +484,61 @@ contenedorPlatos.addEventListener("click", (evento) => {
   if (accion === "personalizado") {
     textoPersonalizado = "";
   }
-  const casilleroRosa = renglon.querySelector(".campo-personalizar");
-  if (casilleroRosa) {
-    textoPersonalizado = casilleroRosa.value.trim();
-  }
-  idPlatoPersonalizando = null;
   contarPlato(idPlato, Number(boton.dataset.cuenta), textoPersonalizado);
 });
 
-contenedorPlatos.addEventListener("keydown", (evento) => {
-  const esEnterEnPersonalizar = evento.key === "Enter" && evento.target.classList.contains("campo-personalizar");
-  if (esEnterEnPersonalizar) {
-    evento.target.closest("tr").querySelector("[data-cuenta='1']").click();
+ventanaPersonalizar.addEventListener("click", (evento) => {
+  const plato = platosDelCombo.find((platoDelCombo) => platoDelCombo.id === idPlatoPersonalizando);
+  const lugar = comboEnArmado.cantidad - totalElegido;
+  const chip = evento.target.closest("[data-opcion]");
+  const accion = evento.target.closest("[data-accion]")?.dataset.accion;
+  const tocoAfuera = evento.target === ventanaPersonalizar;
+
+  const quiereCerrar = tocoAfuera || accion === "cerrar-personalizar";
+  if (quiereCerrar) {
+    ventanaPersonalizar.hidden = true;
+    idPlatoPersonalizando = null;
+    return;
   }
+  if (!plato) {
+    return;
+  }
+  if (chip) {
+    const opcion = chip.dataset.opcion;
+    let nuevas = opcionesElegidas.concat([opcion]);
+    if (opcionesElegidas.includes(opcion)) {
+      nuevas = opcionesElegidas.filter((elegida) => elegida !== opcion);
+    }
+    opcionesElegidas = nuevas;
+  }
+  const puedeRestar = accion === "menos-personalizar" && cantidadPersonalizar > 1;
+  if (puedeRestar) {
+    cantidadPersonalizar = cantidadPersonalizar - 1;
+  }
+  const puedeSumar = accion === "mas-personalizar" && cantidadPersonalizar < lugar;
+  if (puedeSumar) {
+    cantidadPersonalizar = cantidadPersonalizar + 1;
+  }
+  renderizarPersonalizar(plato, opcionesElegidas, textoPersonalizar.value, cantidadPersonalizar, lugar);
+});
+
+textoPersonalizar.addEventListener("input", () => {
+  const plato = platosDelCombo.find((platoDelCombo) => platoDelCombo.id === idPlatoPersonalizando);
+  if (!plato) {
+    return;
+  }
+  renderizarPersonalizar(plato, opcionesElegidas, textoPersonalizar.value, cantidadPersonalizar, comboEnArmado.cantidad - totalElegido);
+});
+
+botonPersonalizar.addEventListener("click", () => {
+  const texto = armarTextoPersonalizado(opcionesElegidas, textoPersonalizar.value);
+  const idPlato = idPlatoPersonalizando;
+  new Array(cantidadPersonalizar).fill(0).forEach(() => {
+    contarPlato(idPlato, 1, texto);
+  });
+  ventanaPersonalizar.hidden = true;
+  idPlatoPersonalizando = null;
+  actualizarPantalla();
 });
 
 botonAgregarCombo.addEventListener("click", () => {
@@ -442,10 +550,10 @@ botonAgregarCombo.addEventListener("click", () => {
   let tienePersonalizado = false;
   platosDelCombo.forEach((plato) => {
     if (plato.cantidad > 0) {
-      platos.push({ producto_id: plato.id, nombre: plato.nombre, cantidad: plato.cantidad, personalizado: "" });
+      platos.push({ producto_id: plato.id, codigo_plato: plato.codigo_plato, nombre: plato.nombre, cantidad: plato.cantidad, personalizado: "" });
     }
     plato.personalizados.forEach((texto) => {
-      platos.push({ producto_id: plato.id, nombre: plato.nombre, cantidad: 1, personalizado: texto });
+      platos.push({ producto_id: plato.id, codigo_plato: plato.codigo_plato, nombre: plato.nombre, cantidad: 1, personalizado: texto });
       tienePersonalizado = true;
     });
   });
@@ -496,13 +604,13 @@ botonContinuar.addEventListener("click", () => {
   if (fechaVaciaOVieja) {
     fechaEntrega.value = primeraFechaISO;
   }
-  let porQueEsaFecha = "";
+  let porQueEsaFecha = "Con el día de producción en el medio, se entrega desde el " + fechaDDMMAAAA(primeraFecha.fecha) + ".";
   textoFecha.classList.remove("por-personalizados");
   if (hayPersonalizado) {
-    porQueEsaFecha = "Por los personalizados, se entrega desde el " + fechaDDMMAAAA(primeraFecha.fecha) + ".";
+    porQueEsaFecha = "Con el día de producción (se cocinan los personalizados), se entrega desde el " + fechaDDMMAAAA(primeraFecha.fecha) + ".";
     textoFecha.classList.add("por-personalizados");
   } else if (primeraFecha.pasoElCorte) {
-    porQueEsaFecha = "Ya pasaron las 21: se entrega desde el " + fechaDDMMAAAA(primeraFecha.fecha) + ".";
+    porQueEsaFecha = "Ya pasaron las 18: cuenta como pedido de mañana. Se entrega desde el " + fechaDDMMAAAA(primeraFecha.fecha) + ".";
   }
   textoFecha.textContent = porQueEsaFecha;
 

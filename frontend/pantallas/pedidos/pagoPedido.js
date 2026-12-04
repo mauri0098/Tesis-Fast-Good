@@ -1,10 +1,12 @@
 // ============================================================================
-// pagoPedido.js — El pago en Consultar Pedidos: las ventanas "Pago del Pedido" y "Confirmar Pago"
+// pagoPedido.js — Consultar Pedidos: las ventanas "Editar pedido" (02/12: antes "Pago del Pedido") y "Confirmar Pago"
 //
 // Funciones:
-//   abrirPago              → abre "Pago del Pedido" con el método guardado (un pedido anulado no se cobra)
+//   abrirPago              → abre "Editar pedido": los datos del cliente y la entrega, y el método de pago guardado
+//                            (02/12: un pedido anulado o entregado no se edita)
 //   mostrarOpcionesPago    → muestra la opción del método elegido y, en el Mixto, cuánto falta para el total
-//   guardarPago            → controla lo elegido y lo manda (PUT /api/pedidos/:id/pago)
+//   guardarPago            → controla lo escrito y lo manda: primero los datos (PUT /api/pedidos/:id/datos, 02/12)
+//                            y después el pago (PUT /api/pedidos/:id/pago)
 //   abrirConfirmarPago     → al pasar a En Preparación un pedido que no es en efectivo: "¿ya pagó?"
 //   responderConfirmarPago → "Sí, ya pagó" (cambia el estado y registra el pago) o "No" (el select vuelve atrás)
 //
@@ -45,24 +47,59 @@ document.addEventListener('DOMContentLoaded', () => {
   CAMPOS_MIXTO.forEach(idCampo => {                                             // los dos montos del Mixto
     document.getElementById(idCampo).addEventListener('input', mostrarOpcionesPago);
   });
+  // (02/12) Retira / Delivery: la dirección se ve solo con Delivery
+  document.querySelectorAll('input[name="editarTipoEntrega"]').forEach(radio => {
+    radio.addEventListener('change', () => {
+      const esDelivery = document.querySelector('input[name="editarTipoEntrega"]:checked')?.value === 'Delivery';
+      document.getElementById('editarDireccionCampo').hidden = !esDelivery;
+    });
+  });
 });
 
 
 // ─────────────────────────────────────────────────────────────────────────────
-// abrirPago → abre la ventana "Pago del Pedido"
+// abrirPago → abre la ventana "Editar pedido" (02/12: antes "Pago del Pedido")
 // ENTRADA: pedidoId
-// SALIDA:  nada (la ventana abierta con el total, el método guardado elegido y, si era Mixto, sus montos).
-//          Si el pedido está anulado no se abre: avisa (el botón ya está apagado; esto es por las dudas).
-// Ej: #250 en "Tarjeta Crédito" → queda elegida "Tarjeta" y el tipo "Crédito"
+// SALIDA:  nada (la ventana abierta con los datos del cliente y la entrega, el total, el método guardado elegido y,
+//          si era Mixto, sus montos). La fecha se puede cambiar solo si está Registrado.
+//          Si el pedido está anulado o entregado no se abre: avisa (el botón ya está apagado; esto es por las dudas).
+// Ej: #250 Registrado en "Tarjeta Crédito" → sus datos, la fecha se puede cambiar, "Tarjeta" y "Crédito" elegidos
 // ─────────────────────────────────────────────────────────────────────────────
 function abrirPago(pedidoId) {
   const pedido = todosPedidos.find(p => p.id === pedidoId);        // find = el pedido con ese número (o undefined)
   if (!pedido) return;
-  if (pedido.id_estado === ESTADO_CANCELADO) {                     // un anulado no se cobra (el servidor también lo frena)
-    mostrarCartel('alerta', 'Un pedido anulado no se puede cobrar.', '⚠ Pedido anulado');
+  const noSeEdita = pedido.id_estado === ESTADO_CANCELADO || pedido.id_estado === ESTADO_ENTREGADO;
+  // ¿está anulado o entregado? SÍ: #240 entregado · NO: #250 Registrado (el servidor también lo frena)
+  if (noSeEdita) {
+    mostrarCartel('alerta', 'Un pedido anulado o entregado no se puede editar.', '⚠ No se puede editar');
     return;
   }
   pedidoPagoId = pedidoId;                                         // el pedido de la ventana
+
+  // 0. (02/12) Los datos del cliente y la entrega, como están guardados (con .value: se muestran como texto)
+  document.getElementById('editarNombre').value = pedido.cliente_nombre || '';
+  document.getElementById('editarTelefono').value = pedido.cliente_telefono || '';
+  document.getElementById('editarEmail').value = pedido.cliente_email || '';
+  document.getElementById('editarDireccion').value = pedido.cliente_direccion || '';
+  document.getElementById('editarNotas').value = pedido.observaciones || '';
+  let tipoEntrega = 'Retiro en local';
+  // ¿es Delivery? SÍ: "Delivery" elegido y la dirección a la vista · NO: "Retira" (también los pedidos viejos sin tipo)
+  if (pedido.tipo_entrega === 'Delivery') {
+    tipoEntrega = 'Delivery';
+  }
+  document.querySelector(`input[name="editarTipoEntrega"][value="${tipoEntrega}"]`).checked = true;  // tipoEntrega es una de 2 palabras fijas
+  document.getElementById('editarDireccionCampo').hidden = tipoEntrega !== 'Delivery';
+  //    La fecha: se cambia solo si está Registrado (si ya pasó a producción, queda gris con el aviso)
+  const campoFecha = document.getElementById('editarFecha');
+  campoFecha.value = pedido.fecha_entrega || '';
+  const estaRegistrado = (pedido.id_estado || 1) === 1;
+  campoFecha.disabled = !estaRegistrado;
+  let avisoFecha = '';
+  // ¿ya pasó a producción? SÍ: En Preparación → la fecha no se cambia · NO: Registrado → se puede elegir otra
+  if (!estaRegistrado) {
+    avisoFecha = 'Ya pasó a producción: la fecha no se cambia.';
+  }
+  document.getElementById('editarAvisoFecha').textContent = avisoFecha;
 
   // 1. "Pedido #N" arriba del título, y el total (el total es solo para mostrar: el servidor usa el de la base)
   document.getElementById('pagoNumero').textContent = 'Pedido #' + String(pedidoId).padStart(3, '0');
@@ -85,6 +122,17 @@ function abrirPago(pedidoId) {
     const tieneMonto = opcion === 'Mixto' && Number(montos[posicion]) > 0;
     document.getElementById(idCampo).value = tieneMonto ? montos[posicion] : '';
   });
+
+  // 3b. (02/12) ¿Ya se cobró? SÍ: la transferencia (o la del Mixto) ya llegó → el pago se ve pero no se toca, con el
+  //     cartel · NO: se puede cambiar. Los datos del cliente se siguen pudiendo editar igual.
+  //     Ej: #251 Transferencia ya cobrada → "✓ Ya se cobró con Transferencia. El método de pago no se cambia…"
+  const yaCobrado = pedido.pagado === true || pedido.transferencia_confirmada === true;
+  document.querySelectorAll('#modalPago .editar-pago-caja input').forEach(campo => {
+    campo.disabled = yaCobrado;
+  });
+  const cartelCobrado = document.getElementById('pagoBloqueado');
+  cartelCobrado.hidden = !yaCobrado;
+  cartelCobrado.textContent = '✓ Ya se cobró con ' + guardado + '. El método de pago no se cambia: si hace falta, anulá el pedido y cargalo de nuevo.';
 
   // 4. Las opciones del método elegido, y se abre
   mostrarOpcionesPago();
@@ -137,10 +185,14 @@ function mostrarOpcionesPago() {
 
 
 // ─────────────────────────────────────────────────────────────────────────────
-// guardarPago → controla lo elegido en "Pago del Pedido" y lo manda
+// guardarPago → controla lo escrito en "Editar pedido" y lo manda: primero los datos y después el pago
 // ENTRADA: nada (lee la ventana)
 // SALIDA:  nada. Si sale bien: cierra y redibuja la fila. Si no: muestra el error en la ventana.
-// Ej: Mixto de $ 137.000 con 68500 + 68500 → PUT /api/pedidos/250/pago { metodo_pago: 'Mixto', monto_efectivo: 68500, monto_transferencia: 68500 }
+// Ej: nombre "Luquitas", fecha 2026-12-05 y Mixto de $ 137.000 con 68500 + 68500 →
+//     PUT /api/pedidos/250/datos { cliente_nombre: 'Luquitas', …, fecha_entrega: '2026-12-05' }
+//     y después PUT /api/pedidos/250/pago { metodo_pago: 'Mixto', monto_efectivo: 68500, monto_transferencia: 68500 }
+// (02/12) El pago se revisa ANTES de mandar los datos: así casi nunca queda guardado uno sin el otro. Si igual el pago
+// falla después de guardar los datos, la ventana queda abierta y lo dice.
 // ─────────────────────────────────────────────────────────────────────────────
 async function guardarPago() {
   const pedido = todosPedidos.find(p => p.id === pedidoPagoId);
@@ -179,6 +231,34 @@ async function guardarPago() {
       break;
     }
   }
+  // 2a. (02/12) ¿Ya se cobró? SÍ: el pago no se manda (no se puede cambiar), solo los datos · NO: se manda todo
+  const yaCobrado = pedido.pagado === true || pedido.transferencia_confirmada === true;
+  if (yaCobrado) {
+    error = '';                                                    // lo del pago no cuenta: no se va a mandar
+  }
+
+  // 2b. (02/12) Los datos del cliente y la entrega (el servidor los vuelve a controlar todos)
+  const tipoEntrega = document.querySelector('input[name="editarTipoEntrega"]:checked')?.value || 'Retiro en local';
+  const cuerpoDatos = {
+    cliente_nombre:    document.getElementById('editarNombre').value.trim(),
+    cliente_telefono:  document.getElementById('editarTelefono').value.trim(),
+    cliente_email:     document.getElementById('editarEmail').value.trim(),
+    tipo_entrega:      tipoEntrega,
+    cliente_direccion: document.getElementById('editarDireccion').value.trim(),
+    observaciones:     document.getElementById('editarNotas').value.trim(),
+    fecha_entrega:     document.getElementById('editarFecha').value
+  };
+  const faltaDireccion = tipoEntrega === 'Delivery' && cuerpoDatos.cliente_direccion === '';
+  // ¿falta algo obligatorio? SÍ: sin nombre, sin teléfono o Delivery sin dirección · NO: sigue con el error del pago
+  if (cuerpoDatos.cliente_nombre === '') {
+    error = 'Escribí el nombre del cliente.';
+  }
+  if (cuerpoDatos.cliente_telefono === '') {
+    error = 'Escribí el teléfono del cliente.';
+  }
+  if (faltaDireccion) {
+    error = 'Con Delivery, escribí la dirección.';
+  }
   if (error) {                                                     // si hay un problema, se muestra y no se manda
     errorVentana.textContent = error;
     errorVentana.classList.add('visible');
@@ -191,6 +271,29 @@ async function guardarPago() {
   boton.textContent = 'Guardando...';
   errorVentana.classList.remove('visible');
   try {
+    // 3a. (02/12) Primero los datos: si el servidor dice que no (ej: "La primera fecha… es el 04/12/2026"), no sigue
+    const respuestaDatos = await apiFetch(`/api/pedidos/${pedido.id}/datos`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cuerpoDatos)
+    });
+    const guardadoDatos = await respuestaDatos.json().catch(() => ({}));
+    if (!respuestaDatos.ok) {                                      // ¿no se pudo? SÍ: el motivo del servidor · NO: sigue
+      errorVentana.textContent = guardadoDatos.error || 'No se pudieron guardar los datos. Intentá de nuevo.';
+      errorVentana.classList.add('visible');
+      return;
+    }
+    // Se guardan en la lista los datos que guardó el servidor
+    ['cliente_nombre', 'cliente_telefono', 'cliente_email', 'tipo_entrega', 'cliente_direccion', 'observaciones', 'fecha_entrega'].forEach(campo => {
+      pedido[campo] = guardadoDatos.pedido[campo];
+    });
+
+    // 3b. Después el pago (02/12: si ya se cobró, no: se cierra con los datos guardados)
+    if (yaCobrado) {
+      cerrarVentana('modalPago');
+      renderizarPedidos(paginacionPedidos.paginaActual());
+      return;
+    }
     const respuesta = await apiFetch(`/api/pedidos/${pedido.id}/pago`, {
       method: 'PUT',                                               // PUT = cambiar algo que ya existe
       headers: { 'Content-Type': 'application/json' },
@@ -199,8 +302,9 @@ async function guardarPago() {
     const datos = await respuesta.json().catch(() => ({}));        // la respuesta (si no es JSON, un objeto vacío)
 
     if (!respuesta.ok) {                                           // si no se pudo: el motivo del servidor (ej: 'Un pedido anulado no se puede cobrar')
-      errorVentana.textContent = datos.error || 'No se pudo guardar el pago. Intentá de nuevo.';
+      errorVentana.textContent = 'Los datos se guardaron, pero el pago no: ' + (datos.error || 'intentá de nuevo.');
       errorVentana.classList.add('visible');
+      renderizarPedidos(paginacionPedidos.paginaActual());          // la fila ya muestra los datos nuevos
       return;
     }
 

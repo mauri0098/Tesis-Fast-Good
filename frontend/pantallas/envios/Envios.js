@@ -261,6 +261,13 @@ async function buscarEnvios() {
     actualizarStats(todosEnvios);
     renderEnvios(todosEnvios);
     renderHojaRuta(todosEnvios);
+    // (02/12) ¿llegaron 1000? SÍ: Supabase no manda más → puede haber envíos que no se ven: se avisa arriba · NO: están todos
+    if (todosEnvios.length >= 1000) {
+      const aviso = document.createElement('p');
+      aviso.className = 'aviso-demasiados-envios';
+      aviso.textContent = '⚠ Hay demasiados envíos: se ven los primeros 1000. Elegí una fecha para ver los de ese día.';
+      contenido.prepend(aviso);
+    }
   } catch (e) {
     contenido.innerHTML = `<div class="empty-state"><p class="error-carga-envios">Error al conectar con el servidor</p></div>`;
   }
@@ -302,7 +309,7 @@ function renderEnvios(envios) {
     const fecha = document.getElementById('filtroFecha').value;
     const msg = fecha
       ? `No hay envíos listos para el ${formatFecha(fecha)}.`
-      : 'No hay envíos en estado "Listo para Entregar".';
+      : 'No hay envíos en los últimos 30 días.';   // (02/12) sin fecha, el servidor manda los últimos 30 días
     contenido.innerHTML = `<div class="empty-state"><p>🚗 ${msg}</p></div>`;
     return;
   }
@@ -592,7 +599,7 @@ function generarVistaImpresion() {
 
   // Actualizar cabecera
   document.getElementById('printFechaHeader').textContent =
-    `Fecha de entrega: ${fecha ? formatFecha(fecha) : 'Todos los envíos'}`;
+    `Fecha de entrega: ${fecha ? formatFecha(fecha) : 'Los últimos 30 días'}`;
   document.getElementById('printTotalHeader').textContent =
     `${todosEnvios.length} envío${todosEnvios.length !== 1 ? 's' : ''} · ${grupos.length} barrio${grupos.length !== 1 ? 's' : ''}`;
 }

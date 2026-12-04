@@ -618,6 +618,22 @@ tbody tr.fila-neutra td:first-child {
   box-shadow: inset 4px 0 0 var(--texto-suave);
 }
 
+/* (30/11) Un Hecho partido en dos (viandas que entran + insumos que salen): los dos renglones, pegados.
+   Sin la línea de separación entre los dos, y el de los insumos con la fecha en gris (es la misma de arriba).
+   Si un filtro deja uno solo (ej: "Solo insumos"), se ve como un renglón común */
+tbody tr.parte-hecho-viandas:has(+ tr.parte-hecho-insumos) td {
+  border-bottom-color: transparent;
+}
+
+tbody tr.parte-hecho-viandas + tr.parte-hecho-insumos td {
+  border-top-color: transparent;
+}
+
+tbody tr.parte-hecho-viandas + tr.parte-hecho-insumos .fecha-dia,
+tbody tr.parte-hecho-viandas + tr.parte-hecho-insumos .fecha-hora {
+  color: var(--texto-suave);
+}
+
 
 /* ── PASTILLA DEL TIPO: Entrada o Salida (05/11: un Hecho ya no es "Producción": es una Entrada) ── */
 /* 24/10: el alto y la letra son los de las pastillas de todas las tablas (global.css: --alto-pastilla-estado) */

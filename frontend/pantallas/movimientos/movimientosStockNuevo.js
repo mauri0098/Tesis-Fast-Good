@@ -6,7 +6,7 @@
 //
 // Funciones de la TABLA DE MOVIMIENTOS (paso H8, parada 3C: insumos y viandas, todo junto):
 //   traerMovimientos      → pide TODOS los movimientos entre las fechas (GET /api/movimientos)
-//   filtrarMovimientos    → Todo / Insumos / Viandas / Mixtos, Entradas / Salidas y el buscador; después dibuja
+//   filtrarMovimientos    → Todo / Insumos / Viandas, Entradas / Salidas y el buscador; después dibuja (30/11: sin Mixtos)
 //   renderizarMovimientos → la tabla, de a 15 por página
 //   crearRenglon          → la fila de un movimiento, con su botón Detalle
 //
@@ -26,7 +26,7 @@
 
 // Filtros de arriba de la tabla
 const filtroInsumo = document.getElementById("filtroInsumo"); // buscador de insumo o plato
-const filtroQue = document.getElementById("filtroQue");       // Todo / Insumos / Viandas / Mixtos
+const filtroQue = document.getElementById("filtroQue");       // Todo / Insumos / Viandas
 const filtroTipo = document.getElementById("filtroTipo");     // Entradas y salidas / Entradas / Salidas
 const filtroDesde = document.getElementById("filtroDesde");   // fecha desde
 const filtroHasta = document.getElementById("filtroHasta");   // fecha hasta
@@ -98,15 +98,30 @@ async function traerMovimientos() {
     //    mira el lado del movimiento entero (un Hecho es una entrada).
     //    nombres = los platos (o los insumos) en minúsculas, separados por un salto de línea (para el buscador).
     //    map arma una lista con el nombre de cada uno y join los une. Ej: [{ plato: 'Fideos' }, { plato: 'Tarta' }] → 'fideos\ntarta'
+    //    (30/11) Sin "mixtos": un Hecho (viandas que entran + insumos que salen) se parte en DOS renglones, uno abajo
+    //    del otro y con la misma referencia: "Entrada +10 viandas" y "Salida −5 insumos". Cada renglón es de una sola
+    //    cosa y va para un solo lado. En la base sigue siendo un solo movimiento: el Detalle de los dos muestra todo
+    //    (movimientoCompleto). Ej: Hecho #112 → [{ tipo: 'entrada', viandas: [...], insumos: [] },
+    //                                          { tipo: 'salida', viandas: [], insumos: [...], esMitadInsumos: true }]
+    const renglones = [];
     movimientos.forEach((mov) => {
-      const tipoInsumos = mov.origen === "produccion" ? "salida" : mov.tipo;
       const platos = mov.viandas.map((vianda) => vianda.plato).join("\n").toLowerCase();
       const insumos = mov.insumos.map((insumo) => insumo.nombre).join("\n").toLowerCase();
+      const esHechoConInsumos = mov.origen === "produccion" && mov.viandas.length > 0 && mov.insumos.length > 0;
+      // ¿es un Hecho que gastó insumos? SÍ: el Hecho #112 → dos renglones · NO: una compra o una venta → uno solo
+      if (esHechoConInsumos) {
+        renglones.push({ ...mov, insumos: [], partes: [{ que: "viandas", tipo: "entrada", nombres: platos }], movimientoCompleto: mov });
+        renglones.push({ ...mov, tipo: "salida", viandas: [], esMitadInsumos: true,
+          partes: [{ que: "insumos", tipo: "salida", nombres: insumos }], movimientoCompleto: mov });
+        return;                                                    // (return = este ya está: sigue con el próximo)
+      }
       mov.partes = [];
       if (mov.viandas.length > 0) mov.partes.push({ que: "viandas", tipo: mov.tipo, nombres: platos });
-      if (mov.insumos.length > 0) mov.partes.push({ que: "insumos", tipo: tipoInsumos, nombres: insumos });
+      if (mov.insumos.length > 0) mov.partes.push({ que: "insumos", tipo: mov.tipo, nombres: insumos });
+      mov.movimientoCompleto = mov;
+      renglones.push(mov);
     });
-    return movimientos;
+    return renglones;
   } catch (error) {
     console.error("Error al traer los movimientos:", error);     // el detalle, a la consola
     errorMovimientos = "No se pudo conectar con el servidor";    // y un mensaje simple en la tabla
@@ -117,31 +132,22 @@ async function traerMovimientos() {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // filtrarMovimientos → aplica los filtros de arriba a listaMovimientos y dibuja la tabla
-// ENTRADA: nada (lee el buscador, "Todo / Insumos / Viandas / Mixtos" y "Entradas / Salidas")
-// SALIDA:  nada (dibuja los que pasan). Un movimiento se ve si ALGUNA de sus partes coincide con lo elegido en
-//          "Todo / Insumos / Viandas" y con el buscador, y si el MOVIMIENTO va para el lado de "Entradas / Salidas".
-//          Con "Mixtos", además, tiene que mover viandas E insumos juntos.
-// Ej: (05/11) el "Hecho" de 2 fideos es una ENTRADA: aparece con "Entradas", "Viandas + Entradas", "Insumos + Entradas"
-//     y "Mixtos", pero no con "Salidas" (antes aparecía por los insumos que gastó). Buscar "harina" lo muestra por su insumo.
-//     Una venta (solo viandas) no aparece con "Mixtos".
+// ENTRADA: nada (lee el buscador, "Todo / Insumos / Viandas" y "Entradas / Salidas")
+// SALIDA:  nada (dibuja los que pasan). Un renglón se ve si su parte coincide con lo elegido en "Todo / Insumos / Viandas",
+//          con el buscador y con "Entradas / Salidas".
+// Ej: (30/11) el Hecho de 10 viandas son 2 renglones: "Entrada +10 viandas" aparece con "Viandas" y "Entradas";
+//     "Salida −5 insumos" aparece con "Insumos" y "Salidas". Buscar "harina" muestra el de los insumos.
 // ─────────────────────────────────────────────────────────────────────────────
 function filtrarMovimientos() {
   const texto = filtroInsumo.value.trim().toLowerCase();   // lo escrito, sin espacios en los bordes y en minúsculas
-  const que = filtroQue.value || "todo";                   // "todo", "insumos", "viandas" o "mixtos" (sin elegir: todo)
+  const que = filtroQue.value || "todo";                   // "todo", "insumos" o "viandas" (sin elegir: todo)
   const tipo = filtroTipo.value;                           // "" (las dos), "entrada" o "salida"
 
   // filter arma una lista nueva con los que cumplen
   const visibles = listaMovimientos.filter((mov) => {
-    const tieneLasDos = mov.viandas.length > 0 && mov.insumos.length > 0;   // mueve viandas E insumos
-    const quedaAfuera = que === "mixtos" && !tieneLasDos;
-    // ¿eligió Mixtos y este no mueve las dos cosas? SÍ: una venta · NO: un Hecho con receta
-    if (quedaAfuera) {
-      return false;
-    }
-
-    // Las partes de este movimiento que cumplen las tres cosas (con "Mixtos" vale cualquiera de las dos)
+    // Las partes de este movimiento que cumplen las tres cosas (30/11: ya no hay "Mixtos")
     const partesQueCumplen = mov.partes.filter((parte) => {
-      const coincideQue = que === "todo" || que === "mixtos" || parte.que === que;  // la parte es de lo elegido
+      const coincideQue = que === "todo" || parte.que === que;     // la parte es de lo elegido
       const coincideTipo = tipo === "" || mov.tipo === tipo;            // y el movimiento va para el lado elegido (05/11: un Hecho, entrada)
       const coincideTexto = texto === "" || parte.nombres.includes(texto);  // y tiene lo buscado
       return coincideQue && coincideTipo && coincideTexto;
@@ -241,6 +247,22 @@ function crearRenglon(mov) {
     motivo = "Compra de mercadería #" + mov.numero;
   }
 
+  // (30/11) La línea y la pastilla: las de su origen. La mitad de insumos de un Hecho va en rojo, como "Salida",
+  // y pegada al renglón de sus viandas (las clases parte-hecho-… las usa el CSS para que se vean juntos)
+  let claseFila = aspecto.fila;
+  let clasePastilla = aspecto.pastilla;
+  // ¿es la mitad de insumos de un Hecho? SÍ: "−5 insumos" del Hecho #112 · NO: sus viandas, una compra, una venta
+  if (mov.esMitadInsumos) {
+    claseFila = "fila-salida parte-hecho-insumos";
+    clasePastilla = "badge-salida";
+    motivo = "Insumos usados en producción";
+  }
+  const esMitadViandas = mov.movimientoCompleto !== mov && !mov.esMitadInsumos;
+  // ¿es la mitad de viandas de un Hecho? SÍ: "+10 viandas" del Hecho #112 · NO: un movimiento entero
+  if (esMitadViandas) {
+    claseFila = claseFila + " parte-hecho-viandas";
+  }
+
   // Quién y el proveedor (solo las compras tienen). filter se queda con los que tienen algo y join los une.
   // Ej: ["Ana López", "Avícola Sierras"] → "Ana López · Avícola Sierras" · ["Ana López", null] → "Ana López"
   const quienes = [mov.usuario, mov.proveedor].filter((dato) => dato).join(" · ");
@@ -248,19 +270,20 @@ function crearRenglon(mov) {
   // 2. El renglón (lo que viene de la base pasa por escHtml). 25/10: el Motivo, en un <span class="dos-renglones">
   //    (global.css): si es largo, corta en 2 renglones con "…" y entero aparece al pasar el mouse
   const tr = document.createElement("tr");
-  tr.className = aspecto.fila;
+  tr.className = claseFila;
   tr.innerHTML = `
     <td><span class="fecha-dia">${escHtml(partesFecha[0])}</span><span class="fecha-hora">${escHtml(partesFecha[1])}</span></td>
-    <td><span class="badge ${aspecto.pastilla}">${aspecto.textos[mov.tipo]}</span></td>
+    <td><span class="badge ${clasePastilla}">${aspecto.textos[mov.tipo]}</span></td>
     <td><span class="recuadro-referencia ${claseRecuadro}">${iconoRecuadro}<span>${escHtml(etiqueta)}</span><span class="recuadro-numero">${escHtml(textoNumero)}</span></span></td>
     <td>${htmlResumen}</td>
     <td title="${escHtml(motivo)}"><span class="dos-renglones detalle-motivo">${escHtml(motivo)}</span><span class="dato-chico">${escHtml(quienes)}</span></td>
     <td><button type="button" class="btn-detalles"><span class="btn-detalles-texto">Detalle</span><span class="flecha-grupo">›</span></button></td>
   `;
 
-  // 3. "Detalle" abre el modal con los datos de este movimiento
+  // 3. "Detalle" abre el modal con los datos de este movimiento (30/11: en un Hecho partido en dos, el movimiento
+  //    COMPLETO: las viandas que entraron y los insumos que se usaron, toque el renglón que toque)
   tr.querySelector(".btn-detalles").addEventListener("click", () => {
-    abrirDetalleMovimiento(mov, fecha);
+    abrirDetalleMovimiento(mov.movimientoCompleto, fecha);
   });
 
   return tr;

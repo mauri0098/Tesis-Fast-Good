@@ -22,7 +22,9 @@
 //   cerrarDetallesPedido, cerrarModalListo, cerrarVentanaCocina → cierran las ventanas
 //   abrirEliminarProduccion / confirmarEliminarProduccion → (11/11) "Eliminar" una producción sin hacer (solo la
 //                           administración): pregunta y DELETE /api/ordenes-produccion/detalles/:id
-//   marcarListo / confirmarListo → "✓ Cocinado": pregunta y PUT /api/pedidos/:id/listo-cocinero (05/11: el pedido pasa al
+//   marcarListo / confirmarListo → "✓ Cocinado" de UN plato (03/12: antes marcaba todos): pregunta y PUT /api/pedidos/:id/listo-cocinero
+//                           con { id_detalle }. Cuando es el último plato, el pedido pasa al Armado y, si quedaron insumos en
+//                           negativo, lo avisa. (05/11: el pedido pasa al
 //                           Armado; "Listo para entregar" lo pone el Armado)
 //   quitarPedidoDeLaTabla → saca de la tabla y del resumen un pedido que ya quedó listo
 //   mostrarAviso          → el aviso flotante de arriba a la derecha
@@ -32,7 +34,7 @@
 // 29/10 (para leer rápido): las dos grillas quedan Código · Plato · Cantidad · Estado · Fecha de entrega · botones.
 // El número de pedido y la fecha del pedido van solo en "Detalles". Los números se escriben "Pedido #057" / "Cocina #112"
 // (numeroPedido, de escape.js).
-// 24/10 (Pedidos de clientes): cada personalizado se cocina el DÍA HÁBIL ANTERIOR a la entrega (diaHabilAnterior, de
+// 24/10 (Pedidos de clientes): cada personalizado se cocina el DÍA DE PRODUCCIÓN, el anterior a la entrega (30/11: diaDeProduccion, de
 // fechas.js). Las pestañas, el color, el orden y el Resumen van por ese día de cocina. La fila dice "Cocinar: mar 27/10"
 // y "Entrega: 28/10", y "A cocinar: 1" / "De la heladera: 9" (este último, solo en la primera fila de cada pedido).
 // 24/10 (más simple): en Pedidos de clientes la fila ya no dice el día ni las viandas de la heladera (están en "Detalles");
@@ -388,10 +390,10 @@ function crearFilaCliente(fila) {
     ? '<span class="etiqueta-personalizado">' + escHtml(textoPersonalizado) + '</span>'
     : '<span class="dato-vacio">—</span>';
 
-  // "✓ Cocinado" (05/11: antes "✓ Listo para entregar"; marca listos TODOS los platos de este cocinero en el pedido, como
-  // siempre: la confirmación lo dice). La administración solo mira.
+  // "✓ Cocinado" (03/12: marca SOLO este plato; antes marcaba todos los del cocinero en el pedido). La administración solo mira.
+  const idDetalle = Number(det.id);
   const accion = esCocinero
-    ? '<button type="button" class="btn-listo boton-listo" onclick="marcarListo(' + idPedido + ', this)">✓ Cocinado</button>'
+    ? '<button type="button" class="btn-listo boton-listo" onclick="marcarListo(' + idPedido + ', ' + idDetalle + ', this)">✓ Cocinado</button>'
     : '<span class="solo-lectura">Solo lectura</span>';
 
   const tr = document.createElement('tr');
@@ -438,7 +440,9 @@ function cambiarVista(vista) {
 // SALIDA:  nada. Escribe "Avance: 2 de 8 hechos", la barra y la lista "Platos a cocinar hoy":
 //          primero lo de stock (lo hecho hoy, tachado y con ✓) y después los personalizados de clientes.
 //          "Hoy": en stock, lo que es para hoy; en clientes (24/10), los que se COCINAN hoy (el día hábil anterior a la entrega).
-// Ej: "☐ Canelones de verdura / para stock  12" · "☑ ~~Albóndigas~~ / para stock  10" · "☐ Pollo con arroz · SIN SAL / pedido #55  2"
+//          (30/11) Agrupado por pedido: el título de cada pedido con su total y abajo sus platos.
+// Ej: "Cocina #112 · para stock  22" → "☐ Canelones de verdura  12" · "☑ ~~Albóndigas~~  10"
+//     "Pedido #055 · cliente  2"     → "☐ Pollo con arroz · SIN SAL  2"
 // ─────────────────────────────────────────────────────────────────────────────
 function construirResumen(tareas) {
   const panelBody = document.getElementById('panel-body');
@@ -449,13 +453,11 @@ function construirResumen(tareas) {
   const renglones = [];                                           // { nombre, obs, origen, cantidad, hecho }
   _platosParaStock.forEach(plato => {
     if (plato.fecha_para !== hoy) return;                         // no es para hoy (return = saltear y seguir)
-    renglones.push({ codigo: plato.codigo_plato, nombre: plato.plato, obs: '', origen: 'para stock', cantidad: plato.cantidad, hecho: false });
+    renglones.push({ codigo: plato.codigo_plato, nombre: plato.plato, obs: '', origen: 'para stock', pedido: numeroPedido(plato.id_orden, 'cocina'), cantidad: plato.cantidad, hecho: false });
   });
   _hechosHoy.forEach(plato => {
-    renglones.push({ codigo: plato.codigo_plato, nombre: plato.plato, obs: '', origen: 'para stock', cantidad: plato.cantidad, hecho: true });
+    renglones.push({ codigo: plato.codigo_plato, nombre: plato.plato, obs: '', origen: 'para stock', pedido: numeroPedido(plato.id_orden, 'cocina'), cantidad: plato.cantidad, hecho: true });
   });
-  // Por nombre de plato (sort compara de a dos: negativo = a va antes)
-  renglones.sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '', 'es'));
   // (28/10: cada renglón lleva también su código, para la pastillita: { codigo: 'F3', … })
 
   // 2. Los personalizados que se cocinan hoy (24/10: por día de cocina; antes, por fecha de entrega).
@@ -470,7 +472,8 @@ function construirResumen(tareas) {
       codigo: item.det?.productos?.codigo_plato,
       nombre: item.det?.productos?.nombre || '—',
       obs: item.det.observaciones_plato || '',
-      origen: numeroPedido(item.idPedido, 'cliente'),             // ej: "Pedido #055" (29/10)
+      origen: 'cliente',
+      pedido: numeroPedido(item.idPedido, 'cliente'),             // ej: "Pedido #055" (29/10)
       cantidad: item.det.cantidad,
       hecho: false
     });
@@ -487,23 +490,58 @@ function construirResumen(tareas) {
     return;
   }
 
-  // 4. La lista: la casilla (con ✓ si está hecho), el plato (con su personalizado), de dónde es y cuántas
-  let html = '';
+  // 4. (30/11) Agrupados por pedido: primero por número de pedido y, adentro, por nombre de plato.
+  //    sort compara de a dos: negativo = a va antes. Ej: "Cocina #112" vs "Pedido #055" → "C" va antes que "P"
+  //    → los pedidos a cocina van arriba; dos platos del mismo pedido: "Canelones" antes que "Pollo"
+  renglones.sort((a, b) => {
+    if (a.pedido !== b.pedido) {                                  // ¿son de pedidos distintos? SÍ: #112 y #055 · NO: los dos del #055
+      return a.pedido.localeCompare(b.pedido, 'es');
+    }
+    return (a.nombre || '').localeCompare(b.nombre || '', 'es');
+  });
+
+  // 5. Cada pedido con sus platos, en una sola pasada: { 'Pedido #055': { pedido, origen, total, html } }.
+  //    El primer plato de un pedido crea su grupo; los demás se suman a ese mismo grupo.
+  const grupos = {};
+  const ordenGrupos = [];                                         // los pedidos en el orden en que aparecen
   renglones.forEach(renglon => {
+    const esPrimeroDelPedido = grupos[renglon.pedido] === undefined;
+    // ¿es el primer plato de este pedido? SÍ: el pollo del #055 · NO: los canelones del #055 (el grupo ya existe)
+    if (esPrimeroDelPedido) {
+      grupos[renglon.pedido] = { pedido: renglon.pedido, origen: renglon.origen, total: 0, html: '' };
+      ordenGrupos.push(renglon.pedido);
+    }
+    const grupo = grupos[renglon.pedido];
+    grupo.total = grupo.total + Number(renglon.cantidad);
+
+    // El renglón: la casilla (con ✓ si está hecho), el plato (con su personalizado) y cuántas
     const claseHecho = renglon.hecho ? ' renglon-hecho' : '';
     const casilla = renglon.hecho
       ? '<span class="casilla-resumen casilla-marcada"><svg aria-hidden="true"><use href="#icono-check"></use></svg></span>'
       : '<span class="casilla-resumen"></span>';
     const obs = renglon.obs ? ' · <span class="obs-resumen">' + escHtml(renglon.obs) + '</span>' : '';
-    html += `
+    grupo.html += `
       <div class="renglon-resumen${claseHecho}">
         ${casilla}
         <div class="textos-renglon">
           <div class="nombre-renglon">${pastillaCodigo(renglon.codigo, renglon.nombre)}${escHtml(renglon.nombre)}${obs}</div>
-          <div class="origen-renglon">${escHtml(renglon.origen)}</div>
         </div>
         <b class="cantidad-renglon">${Number(renglon.cantidad)}</b>
       </div>`;
+  });
+
+  // 6. Se dibuja: el título de cada pedido ("Pedido #055 · cliente   6") y abajo sus platos
+  let html = '';
+  ordenGrupos.forEach(clave => {
+    const grupo = grupos[clave];
+    html += `
+      <section class="grupo-resumen">
+        <div class="titulo-grupo-resumen">
+          <span>${escHtml(grupo.pedido)} <span class="origen-grupo-resumen">· ${escHtml(grupo.origen)}</span></span>
+          <b>${grupo.total}</b>
+        </div>
+        ${grupo.html}
+      </section>`;
   });
   panelBody.innerHTML = html;
 }
@@ -761,15 +799,15 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // (25/10: el número de "Pedidos de clientes" ya no se escribe acá: lo escribe dibujarTabla, con lo de hoy y lo atrasado)
 
-  // ── 2. El DÍA DE COCINA de cada pedido (24/10): el día hábil anterior a la entrega (diaHabilAnterior, de
-  //       fechas.js: saltea sábados y domingos; los feriados de su lista, que hoy está vacía).
-  //       Ej: entrega miércoles 28/10 → se cocina el martes 27/10 · entrega lunes 26/10 → el viernes 23/10.
+  // ── 2. El DÍA DE COCINA de cada pedido (30/11): su día de producción, el día anterior a la entrega (diaDeProduccion,
+  //       de fechas.js: saltea domingos y los feriados de su lista, que hoy está vacía).
+  //       Ej: entrega miércoles 02/12 → se cocina el martes 01/12 · entrega martes 08/12 → el lunes 07/12.
   //       pedido.dia_cocina = 'AAAA-MM-DD' · pedido.dia = cómo se muestra (pestaña y color) · pedido.diaEntrega = la entrega.
   //       Sin fecha de entrega (no debería pasar): "Sin fecha". Lo que encuentra el buscador lo arma dibujarTabla.
   //       24/10: pedido.pestana = la pestaña de su día de cocina, una por fecha: { clave: '2026-10-26', etiqueta: 'Lunes 26',
   //       tipo: 'hoy', clasePunto: 'punto-lunes' }. Cada día pasado tiene la suya (no van todos juntos en "Atrasados").
   enPrep.forEach(pedido => {
-    const diaCocina = pedido.fecha_entrega ? fechaLocalISO(diaHabilAnterior(parseFechaLocal(pedido.fecha_entrega))) : '';
+    const diaCocina = pedido.fecha_entrega ? fechaLocalISO(diaDeProduccion(parseFechaLocal(pedido.fecha_entrega))) : '';
     pedido.dia_cocina = diaCocina;
     pedido.dia = diaCocina ? describirDia(diaCocina) : SIN_FECHA;
     pedido.diaEntrega = pedido.fecha_entrega ? describirDia(pedido.fecha_entrega) : SIN_FECHA;
@@ -814,18 +852,24 @@ document.addEventListener('DOMContentLoaded', async () => {
 // ── Marcar como listos los platos del cocinero en un pedido ──────────────────
 // Se marca solo lo del cocinero logueado (el servidor lo toma del token). (05/11) Cuando todos sus platos, de todos
 // los cocineros, están listos, el pedido pasa al Armado ("Listo para entregar" lo pone el Armado).
-let _listoPendiente = null; // { pedidoId, btnEl } mientras el modal está abierto
+let _listoPendiente = null; // { pedidoId, idDetalle, btnEl } mientras el modal está abierto
 
-// 29/10: como cada plato tiene su fila, la pregunta dice claro que se marcan TODOS los platos de ese pedido.
-// Ej: "¿Tus platos del Pedido #057 están listos? Esto marca los 2 platos del Pedido #057."
-window.marcarListo = function (pedidoId, btnEl) {
-  _listoPendiente = { pedidoId, btnEl };
+// (03/12) La pregunta dice qué plato se marca (solo ese). Ej: "¿Cocinaste F2 Pollito teriyaki · sin sal (2 viandas) del Pedido #260?"
+window.marcarListo = function (pedidoId, idDetalle, btnEl) {
+  _listoPendiente = { pedidoId, idDetalle, btnEl };
   const pedido = _tareasActivas.find(p => Number(p.id) === Number(pedidoId));   // find: el pedido, o undefined
-  const cuantos = pedido ? pedido.pedido_detalles.length : 0;     // sus platos a cocinar (los tuyos)
-  const numero = numeroPedido(pedidoId, 'cliente');               // ej: "Pedido #057"
-  const cuales = cuantos === 1 ? 'el plato' : 'los ' + cuantos + ' platos';   // "el plato" / "los 2 platos"
-  document.getElementById('modalListoTexto').textContent =
-    `¿Tus platos del ${numero} están listos? Esto marca ${cuales} del ${numero}.`;
+  const plato = pedido ? pedido.pedido_detalles.find(det => Number(det.id) === Number(idDetalle)) : undefined;
+  const numero = numeroPedido(pedidoId, 'cliente');               // ej: "Pedido #260"
+  let cualPlato = 'este plato';
+  // ¿se encontró el plato? SÍ: "F2 Pollito teriyaki · sin sal (2 viandas)" · NO: (no debería pasar) "este plato"
+  if (plato) {
+    const codigo = plato.productos?.codigo_plato || '';
+    const nombre = plato.productos?.nombre || 'plato';
+    const texto = plato.observaciones_plato ? ' · ' + plato.observaciones_plato : '';
+    const viandas = Number(plato.cantidad) === 1 ? '1 vianda' : plato.cantidad + ' viandas';
+    cualPlato = (codigo + ' ' + nombre).trim() + texto + ' (' + viandas + ')';
+  }
+  document.getElementById('modalListoTexto').textContent = `¿Cocinaste ${cualPlato} del ${numero}?`;
   document.getElementById('modalListo').style.display = 'block';
   document.getElementById('modalListoConfirmar').focus();
 };
@@ -904,16 +948,8 @@ window.abrirDetallesPedido = function (pedidoId) {
     ${htmlPersonalizados}
     ${seccionStock}`;
 
-  // "✓ Cocinado" de la ventana (05/11: antes "✓ Listo para entregar"): solo el cocinero. Cierra esta ventana y pide la confirmación de siempre
-  // (con el botón de la fila, así confirmarListo lo apaga igual que antes)
-  const botonListo = document.getElementById('botonListoDetalles');
-  botonListo.hidden = !esCocinero;
-  botonListo.textContent = '✓ Cocinado';
-  botonListo.onclick = () => {
-    window.cerrarDetallesPedido();
-    const botonFila = document.querySelector(`tr[data-pedido-id="${idPedido}"] .btn-listo`);
-    window.marcarListo(idPedido, botonFila || botonListo);
-  };
+  // (03/12) La ventana ya no tiene "✓ Cocinado": cada plato se marca con el botón de su fila (uno por plato)
+  document.getElementById('botonListoDetalles').hidden = true;
 
   document.getElementById('modalPlatos').style.display = 'block';
 };
@@ -936,12 +972,11 @@ document.addEventListener('keydown', e => {
 
 window.confirmarListo = async function () {
   if (!_listoPendiente) return;
-  const { pedidoId, btnEl } = _listoPendiente;
+  const { pedidoId, idDetalle, btnEl } = _listoPendiente;
   window.cerrarModalListo();
 
-  // Deshabilitar todos los botones de ese pedido (hay uno por plato)
-  const botones = document.querySelectorAll(`tr[data-pedido-id="${pedidoId}"] .btn-listo`);
-  botones.forEach(b => { b.disabled = true; });
+  // (03/12) Se apaga solo el botón de ESTE plato mientras se guarda
+  btnEl.disabled = true;
   btnEl.textContent = 'Actualizando...';
 
   try {
@@ -950,21 +985,34 @@ window.confirmarListo = async function () {
       headers: {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + localStorage.getItem('fg_token')
-      }
+      },
+      body: JSON.stringify({ id_detalle: idDetalle })             // (03/12) qué plato se cocinó
     });
     const data = await res.json().catch(() => ({}));
 
-    // Los platos quedaron listos en todos estos casos: se sacan de la pantalla
-    if (res.ok || data.platos_listos) {
-      quitarPedidoDeLaTabla(pedidoId);
-
-      if (res.ok && data.completo) {
-        mostrarAviso('exito', 'Pedido completo: pasa al Armado.');                 // (05/11) antes: "pasó a Listo para Entregar"
-      } else if (res.ok) {
-        mostrarAviso('info', 'Tus platos quedaron listos. Faltan platos de otros cocineros.');
+    // (03/12) Salió bien: se saca de la pantalla SOLO ese plato (o el pedido entero, si era el último)
+    if (res.ok) {
+      const pedido = _tareasActivas.find(p => Number(p.id) === Number(pedidoId));
+      // ¿era el último plato? SÍ: el pedido pasó a Por armar y se va de la lista · NO: se va solo ese plato
+      if (data.completo) {
+        quitarPedidoDeLaTabla(pedidoId);
       } else {
-        // 409 por stock: el pedido sigue En Preparación hasta que lo resuelva el administrador
-        mostrarAviso('error', data.mensaje || 'Tus platos quedaron listos, pero el pedido no pudo avanzar.', data.error);
+        pedido.pedido_detalles = pedido.pedido_detalles.filter(det => Number(det.id) !== Number(idDetalle));
+        dibujarTabla('clientes');
+        construirResumen(_tareasActivas);
+      }
+
+      // Los insumos que quedaron en negativo (el pedido pasó igual). Ej: "Faltaron 700 g de Carne, 2 u de Huevo"
+      const avisos = data.avisos || [];
+      const textoFaltantes = avisos.map(a => Number(a.falta) + ' ' + (a.unidad || '') + ' de ' + a.nombre).join(', ');
+      // ¿quedó algún insumo en negativo? SÍ: aviso naranja "guarda con esto" · NO: el aviso de siempre
+      if (avisos.length > 0) {
+        mostrarAviso('error', 'Pedido completo: pasa al Armado, pero quedaron insumos en negativo.',
+          'Faltaron ' + textoFaltantes + '. Avisale al administrador para cargar la compra.');
+      } else if (data.completo) {
+        mostrarAviso('exito', 'Pedido completo: pasa al Armado.');
+      } else {
+        mostrarAviso('info', data.mensaje || 'Plato cocinado.');
       }
       return;
     }
@@ -975,7 +1023,7 @@ window.confirmarListo = async function () {
     throw new Error(mensaje);
 
   } catch (err) {
-    botones.forEach(b => { b.disabled = false; });
+    btnEl.disabled = false;
     btnEl.textContent = '✓ Cocinado';
     mostrarAviso('error', err.message || 'No se pudo conectar con el servidor.');
   }

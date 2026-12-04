@@ -397,3 +397,13 @@
   .print-only { display: block !important; }
   .page-container { padding: 0 !important; }
 }
+
+/* (02/12) "Hay demasiados envíos": arriba de la lista, en amarillo (lo pone buscarEnvios si llegan 1000) */
+.aviso-demasiados-envios {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #fff3cd;
+  color: #7a4b00;
+  font-weight: 600;
+}

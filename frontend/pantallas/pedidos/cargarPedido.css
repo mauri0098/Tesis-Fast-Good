@@ -579,3 +579,236 @@
 @media (min-width: 768px) {
     .stock-celu { display: none; }
 }
+
+
+/* =====================================================================================================
+   (03/12) VENTANA "PERSONALIZAR" (#ventanaPersonalizar) — el diseño de "diseno-personalizar"
+   (capturas PersCCompuAbierta y PersCAbierta). Compu: ventana centrada de 540 px · celu: hoja desde abajo.
+   Por ahora es SOLO el diseño: la va a abrir y llenar cargarPedido.js (el lápiz de cada plato).
+   Colores: verde agua, SOLO para lo personalizado (el verde de la marca sigue siendo el de los botones de siempre).
+   ===================================================================================================== */
+.fondo-personalizar {
+    --pers-oscuro: #0b6b63;          /* textos, "Personalizar" y el chip marcado */
+    --pers-boton: #0f9384;           /* el botón "Personalizar N viandas" */
+    --pers-fondo: #e8f6f3;           /* fondo de "Va a quedar" y de "¿Cuántas viandas así?" */
+    --pers-borde: #9fd9cf;           /* bordes: el casillero "Describilo" y el − N + */
+    --pers-apagado-fondo: #dfeae8;   /* el botón principal apagado ("Elegí o describí qué cambiar") */
+    --pers-apagado-texto: #6b8581;   /* …y su letra */
+    --pers-aviso-fondo: #fff8ec;     /* el aviso naranja clarito "Se cocina aparte…" */
+    --pers-aviso-texto: #6b4300;     /* …y su letra */
+}
+
+/* La ventana: 540 px, con el cuerpo que se mueve si no entra */
+.ventana-personalizar {
+    width: 100%;
+    max-width: 540px;
+    max-height: min(720px, 92vh);
+    border-radius: 22px;
+    overflow: hidden;
+}
+.cabecera-personalizar { padding: 20px 22px 12px; }
+/* "Personalizar", chiquito arriba del nombre del plato */
+.rotulo-personalizar {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--pers-oscuro);
+}
+/* "F2 · Pollito teriyaki con spaghettis" */
+.titulo-personalizar {
+    margin-top: 2px;
+    font-size: 24px;
+    line-height: 1.2;
+    letter-spacing: -.02em;
+}
+.cuerpo-personalizar {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 0 22px 14px;
+}
+
+/* "¿Qué le sacamos?" y abajo, chiquito, "Tocá las que quieras" */
+.pregunta-personalizar {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--texto);
+}
+.pregunta-personalizar small {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--texto-apagado);
+}
+
+/* Los 8 chips. Marcado (aria-pressed="true"): verde agua oscuro con ✓ */
+.chips-personalizar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+.chip-personalizar {
+    height: 38px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--blanco);
+    box-shadow: inset 0 0 0 1.5px var(--borde-casillero);
+    color: var(--texto);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.chip-personalizar:hover { box-shadow: inset 0 0 0 1.5px var(--pers-borde); }
+.chip-personalizar[aria-pressed="true"] {
+    background: var(--pers-oscuro);
+    box-shadow: none;
+    color: var(--blanco);
+}
+.chip-personalizar[aria-pressed="true"]::before { content: "✓ "; font-weight: 800; }
+.chip-personalizar:focus-visible { outline: 3px solid var(--pers-boton); outline-offset: 2px; }
+
+/* "Describilo (opcional)" y su casillero (borde verde agua) */
+.describir-personalizar { display: flex; flex-direction: column; gap: 6px; }
+.describir-personalizar label { font-size: 14px; font-weight: 800; color: var(--texto); }
+.opcional-personalizar { font-weight: 500; color: var(--texto-apagado); }
+.casillero-personalizar {
+    width: 100%;
+    height: 44px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 12px;
+    box-shadow: inset 0 0 0 1.5px var(--pers-borde);
+    font: inherit;
+    font-size: 15px;
+    color: var(--texto);
+    outline: none;
+}
+.casillero-personalizar:focus { box-shadow: inset 0 0 0 2px var(--pers-boton); }
+
+/* "Va a quedar: Pollito teriyaki sin picante, sin ajo, poca salsa" */
+.queda-personalizar {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--pers-fondo);
+    font-size: 14px;
+    color: var(--pers-oscuro);
+}
+.queda-personalizar[hidden] { display: none; }
+.queda-personalizar b { font-weight: 800; }
+
+/* "¿Cuántas viandas así?" / "Tenés 2 de este plato" y el − N + */
+.cuantas-personalizar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    background: var(--pers-fondo);
+}
+.cuantas-personalizar p { margin: 0; font-size: 14px; font-weight: 800; color: var(--texto); }
+.cuantas-personalizar small {
+    display: block;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--texto-apagado);
+}
+.paso-personalizar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--blanco);
+    box-shadow: inset 0 0 0 1.5px var(--pers-borde);
+}
+.paso-personalizar button {
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--pers-fondo);
+    color: var(--pers-oscuro);
+    font: inherit;
+    font-size: 18px;
+    font-weight: 800;
+    cursor: pointer;
+}
+.paso-personalizar button:disabled { opacity: .35; cursor: not-allowed; }
+.paso-personalizar output {
+    min-width: 28px;
+    text-align: center;
+    font-size: 17px;
+    font-weight: 800;
+    color: var(--pers-oscuro);
+}
+
+/* El aviso naranja clarito: "Se cocina aparte y cuesta lo mismo." */
+.aviso-personalizar {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--pers-aviso-fondo);
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--pers-aviso-texto);
+}
+.aviso-personalizar svg { flex: 0 0 auto; }
+
+/* El pie: "Cancelar" y el botón principal, que ocupa el resto */
+.pie-personalizar { padding: 14px 22px 18px; }
+.boton-cancelar-personalizar { height: 50px; }
+.boton-confirmar-personalizar {
+    flex: 1 1 auto;
+    height: 50px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--pers-boton);
+    color: var(--blanco);
+    font: inherit;
+    font-size: 16px;
+    font-weight: 800;
+    cursor: pointer;
+}
+.boton-confirmar-personalizar:hover:not(:disabled) { background: var(--pers-oscuro); }
+.boton-confirmar-personalizar:disabled {
+    background: var(--pers-apagado-fondo);
+    color: var(--pers-apagado-texto);
+    cursor: not-allowed;
+}
+.boton-confirmar-personalizar:focus-visible { outline: 3px solid var(--pers-oscuro); outline-offset: 2px; }
+
+/* En el celu: una hoja que sube desde abajo, sin "Cancelar" (se cierra con la ✕), con la rayita para agarrar */
+@media (max-width: 600px) {
+    .fondo-personalizar {
+        align-items: flex-end;
+        padding: 0;
+    }
+    .ventana-personalizar {
+        max-width: none;
+        max-height: 88vh;
+        border-radius: 22px 22px 0 0;
+    }
+    .ventana-personalizar::before {
+        content: "";
+        flex: none;
+        width: 40px;
+        height: 4px;
+        margin: 8px auto 0;
+        border-radius: 999px;
+        background: var(--borde-casillero);
+    }
+    .cabecera-personalizar { padding: 10px 16px 12px; }
+    .titulo-personalizar { font-size: 20px; }
+    .cuerpo-personalizar { padding: 0 16px 12px; }
+    .pie-personalizar { padding: 12px 16px 16px; }
+    .boton-cancelar-personalizar { display: none; }
+}

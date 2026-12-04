@@ -57,9 +57,11 @@ const NOMBRE_DIA = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viern
 const NOMBRE_DIA_CORTO = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];                       // para la etiqueta
 // Lo que va antes del día si está cerca de hoy (la clave es cuántos días hay de diferencia)
 const DIA_CERCANO = { '-1': 'ayer, ', '0': 'hoy, ', '1': 'mañana, ' };
-// Cómo se cambia de día (‹ y ›): de lunes a viernes, salteando feriados (fechas.js)
+// Cómo se cambia de día (‹ y ›): (30/11) de martes a sábado, los días de entrega, salteando feriados (fechas.js)
 const PASO_DIA = {
-  hoy:       () => parseFechaLocal(hoyISO),
+  // (30/11) "hoy" = lo que se ARMA hoy: los pedidos del próximo día de entrega (su día de producción es hoy).
+  // Ej: hoy lunes 30/11 → entrega martes 01/12 · hoy viernes 04/12 → entrega sábado 05/12
+  hoy:       () => proximoDiaHabil(parseFechaLocal(hoyISO)),
   anterior:  () => diaHabilAnterior(parseFechaLocal(fechaElegida)),
   siguiente: () => proximoDiaHabil(parseFechaLocal(fechaElegida))
 };
@@ -217,10 +219,10 @@ function prepararPedido(pedido) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // cambiarDia → cambia el día que se mira y vuelve a cargar
-// ENTRADA: direccion: 'hoy', 'anterior' o 'siguiente' (los dos últimos saltean sábados, domingos y feriados)
-// SALIDA:  nada. Cambia fechaElegida, escribe "Entrega: …" y llama a cargarPedidos
-// Ej: viernes 30/10 + 'siguiente' → lunes 02/11 → "Entrega: lunes 02/11"
-//     hoy lunes 26/10 + 'hoy' → "Entrega: hoy, lunes 26/10"
+// ENTRADA: direccion: 'hoy' (30/11: lo que se arma hoy), 'anterior' o 'siguiente' (saltean domingos, lunes y feriados)
+// SALIDA:  nada. Cambia fechaElegida, escribe "Entrega: … · se arma …" y llama a cargarPedidos
+// Ej: hoy lunes 30/11 + 'hoy' → "Entrega: mañana, martes 01/12 · se arma hoy"
+//     sábado 05/12 + 'siguiente' → martes 08/12 → "Entrega: martes 08/12 · se arma lunes 07/12"
 // ─────────────────────────────────────────────────────────────────────────────
 function cambiarDia(direccion) {
   const fecha = PASO_DIA[direccion]();                                      // el día nuevo (Date a medianoche)
@@ -230,7 +232,15 @@ function cambiarDia(direccion) {
   // "hoy, ", "mañana, ", "ayer, " o nada. La diferencia en días: milisegundos ÷ 86.400.000 (lo que tiene un día)
   const diferencia = Math.round((fecha - parseFechaLocal(hoyISO)) / 86400000);
   const cercano = DIA_CERCANO[diferencia] || '';
-  document.getElementById('etiquetaFechaFiltro').textContent = 'Entrega: ' + cercano + textoDiaElegido;
+  // (30/11) Y qué día se arma: su día de producción (diaDeProduccion, fechas.js). Ej: "se arma hoy" o "se arma lunes 07/12"
+  const diaArmado = diaDeProduccion(fecha);
+  let textoArmado = NOMBRE_DIA[diaArmado.getDay()] + ' ' + fechaDDMMAAAA(diaArmado).slice(0, 5);
+  const seArmaHoy = fechaLocalISO(diaArmado) === hoyISO;
+  // ¿se arma hoy? SÍ: hoy lunes, entrega martes → "se arma hoy" · NO: entrega del jueves → "se arma miércoles 02/12"
+  if (seArmaHoy) {
+    textoArmado = 'hoy';
+  }
+  document.getElementById('etiquetaFechaFiltro').textContent = 'Entrega: ' + cercano + textoDiaElegido + ' · se arma ' + textoArmado;
 
   cargarPedidos(false);
 }

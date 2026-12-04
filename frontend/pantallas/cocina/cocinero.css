@@ -1035,6 +1035,33 @@ p.texto-confirmar {
     font-size: 14px;
 }
 
+/* (30/11) El Resumen agrupado por pedido: cada pedido es un bloque con su título y sus platos abajo */
+.grupo-resumen {
+    margin-bottom: 14px;
+}
+
+/* El título del pedido: "Pedido #055 · cliente" a la izquierda y el total a la derecha */
+.titulo-grupo-resumen {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--fondo-cantidad);
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.origen-grupo-resumen {
+    color: var(--texto-apagado);
+    font-weight: 500;
+}
+
+/* Los platos del pedido, un poco corridos a la derecha (se ve que son de ese pedido) */
+.grupo-resumen .renglon-resumen {
+    padding-left: 10px;
+}
+
 /* Lo ya hecho: tachado y gris */
 .renglon-hecho .nombre-renglon,
 .renglon-hecho .cantidad-renglon {

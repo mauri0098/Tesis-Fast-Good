@@ -216,13 +216,13 @@ async function cargarViandasACocinar() {
     });
 
     // 2. Personalizadas: los platos personalizados sin listo de los pedidos que se COCINAN hoy (o atrasados).
-    //    El día de cocina es el día hábil anterior a la entrega. Ej: entrega jueves 12/11 → se cocina el miércoles 11/11.
+    //    El día de cocina es su día de producción, el anterior a la entrega (30/11: diaDeProduccion). Ej: entrega jueves 03/12 → se cocina el miércoles 02/12.
     //    Primero todos los platos en una sola lista (concat los junta). Ej: [{ pedido_detalles: [a, b] }, { pedido_detalles: [c] }] → [a, b, c]
     let detalles = [];
     (tareas || []).forEach(pedido => {
       let diaCocina = '';
       if (pedido.fecha_entrega) { // ¿tiene fecha de entrega? SÍ: '2026-11-12' → se cocina el '2026-11-11' · NO: (no debería pasar) cuenta igual
-        diaCocina = fechaLocalISO(diaHabilAnterior(parseFechaLocal(pedido.fecha_entrega)));
+        diaCocina = fechaLocalISO(diaDeProduccion(parseFechaLocal(pedido.fecha_entrega)));
       }
       if (diaCocina > hoyISO) { // ¿se cocina más adelante? SÍ: mañana → no cuenta · NO: hoy, atrasado o sin fecha → cuenta
         return;                 // (return = saltear este pedido y seguir con el siguiente)

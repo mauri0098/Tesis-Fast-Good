@@ -167,13 +167,15 @@
     </div>
   </div>
 
-  <!-- VENTANA PAGO DEL PEDIDO -->
+  <!-- VENTANA EDITAR PEDIDO (02/12: antes "Pago del pedido"; los ids de siempre no cambian).
+       Arriba los datos del cliente y la entrega (PUT /api/pedidos/:id/datos), abajo el pago (PUT /api/pedidos/:id/pago).
+       Los platos no se editan: para cambiarlos, se anula y se carga de nuevo. -->
   <div id="modalPago" class="modal-overlay" onclick="cerrarVentana('modalPago', event)">
     <div class="modal-box ventana ventana-pago" role="dialog" aria-modal="true" aria-labelledby="pagoTitulo">
       <div class="modal-header ventana-cabecera">
         <div>
           <p id="pagoNumero" class="ventana-numero"></p>
-          <h3 id="pagoTitulo" class="ventana-titulo">Pago del pedido</h3>
+          <h3 id="pagoTitulo" class="ventana-titulo">Editar pedido</h3>
         </div>
         <button type="button" class="modal-close-btn boton-cerrar" onclick="cerrarVentana('modalPago')" aria-label="Cerrar">
           <svg width="18" height="18" aria-hidden="true"><use href="#icono-cerrar"></use></svg>
@@ -181,10 +183,57 @@
       </div>
 
       <div class="ventana-cuerpo">
+        <!-- (02/12) En la compu, dos columnas: a la izquierda el cliente y la entrega, a la derecha el pago.
+             En el celu, una abajo de la otra (ConsultarPedidos.css) -->
+        <div class="editar-columnas">
+        <!-- (02/12) Los datos del cliente y la entrega (los llena abrirPago, pagoPedido.js) -->
+        <div class="editar-datos-caja">
+          <p class="pago-subtitulo">Cliente y entrega</p>
+          <div class="editar-datos">
+            <label class="editar-campo">Nombre
+              <input type="text" id="editarNombre" maxlength="100" autocomplete="off">
+            </label>
+            <label class="editar-campo">Teléfono
+              <input type="tel" id="editarTelefono" maxlength="30" autocomplete="off">
+            </label>
+            <label class="editar-campo editar-campo-ancho">Email
+              <input type="email" id="editarEmail" maxlength="100" autocomplete="off">
+            </label>
+            <div class="editar-campo editar-campo-ancho">
+              <span>Entrega</span>
+              <div class="pago-tipos-tarjeta">
+                <label class="pago-opcion pago-opcion-chica">
+                  <input type="radio" name="editarTipoEntrega" value="Retiro en local">
+                  <span>Retira</span>
+                </label>
+                <label class="pago-opcion pago-opcion-chica">
+                  <input type="radio" name="editarTipoEntrega" value="Delivery">
+                  <span>Delivery</span>
+                </label>
+              </div>
+            </div>
+            <label class="editar-campo editar-campo-ancho" id="editarDireccionCampo">Dirección
+              <input type="text" id="editarDireccion" maxlength="200" autocomplete="off">
+            </label>
+            <label class="editar-campo">Fecha de entrega
+              <input type="date" id="editarFecha">
+            </label>
+            <p class="editar-aviso-fecha" id="editarAvisoFecha"></p>
+            <label class="editar-campo editar-campo-ancho">Notas
+              <textarea id="editarNotas" maxlength="500" rows="2"></textarea>
+            </label>
+          </div>
+        </div>
+
+        <!-- (02/12) La columna del pago -->
+        <div class="editar-pago-caja">
         <div class="pago-total">
           <span>Total del pedido</span>
           <strong id="pagoTotal">$0</strong>
         </div>
+
+        <!-- (02/12) Si ya se cobró: "✓ Ya se cobró con Transferencia…" y el pago queda bloqueado (lo maneja abrirPago) -->
+        <p id="pagoBloqueado" class="pago-bloqueado" hidden></p>
 
         <div class="pago-metodos-caja">
           <p class="pago-subtitulo">Método de pago</p>
@@ -251,6 +300,8 @@
           </div>
 
           <div id="pagoSuma" class="pago-suma"></div>
+        </div>
+        </div>
         </div>
 
         <div id="pagoError" class="pago-error"></div>
