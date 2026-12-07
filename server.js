@@ -1652,6 +1652,21 @@ app.put('/api/pedidos/:id/listo-cocinero', requireAuth, requireRol(2, 6, 5, 1), 
       return res.status(409).json({ error: 'Ese plato ya estaba cocinado' });
     }
 
+    // 07/12: ANTES de marcar el plato, ¿alcanzan los insumos de TODO lo que cocina la cocina en este pedido?
+    //        Si no alcanzan, el plato NO se marca y el pedido no avanza hasta que se cargue la compra.
+    //        Ej: 3 D5 "sin sal" (180 g de pollo c/u = 540 g) y hay 200 g → 409 "Faltan 340 g de Pollo…"
+    const faltan = await verificarStockPedido(id);
+    // ¿falló la base? SÍ: se cortó Supabase · NO: respondió
+    if (faltan && faltan.status === 500) {
+      return res.status(500).json({ error: faltan.error });
+    }
+    // ¿falta algún insumo? SÍ: hay 200 g de pollo y hacen falta 540 g · NO: alcanza todo
+    if (faltan) {
+      return res.status(409).json({
+        error: faltan.error + '. No vas a poder pasar este pedido hasta que recargues el stock (cargá la compra y volvé a tocar ✓ Cocinado).'
+      });
+    }
+
     // Los OTROS platos del pedido que todavía no están cocinados (de cualquier cocinero)
     const otrosSinCocinar = detalles.filter(detalle => detalle.id !== idDetalle && !detalle.listo).length;
 
@@ -1670,8 +1685,8 @@ app.put('/api/pedidos/:id/listo-cocinero', requireAuth, requireRol(2, 6, 5, 1), 
       });
     }
 
-    // 3c. Era el ÚLTIMO: primero se descuentan los insumos de todo el pedido (una sola vez). Si un insumo no alcanza,
-    //     se descuenta igual (queda en negativo) y vuelve en avisos. Si falla, el plato NO se marca: se puede reintentar.
+    // 3c. Era el ÚLTIMO: primero se descuentan los insumos de todo el pedido (una sola vez). Ya se revisó arriba que
+    //     alcanzan. Si falla, el plato NO se marca: se puede reintentar.
     const descuento = await descontarStockPedido(id, cocineroId);
     // ¿no se pudieron descontar? SÍ: la función vieja de la base ("Stock insuficiente…") o se cortó · NO: se descontaron
     if (descuento.status) {
