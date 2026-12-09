@@ -14,8 +14,9 @@
 //   crearFilaCliente      → una fila de "Pedidos de clientes" (29/10: un PLATO personalizado de un pedido) con
 //                           "Detalles" y "✓ Cocinado" (05/11: antes "✓ Listo para entregar"). 24/10: Código · Vianda · Cantidad · Personalización · Estado
 //   cambiarVista          → muestra "Para stock" o "Pedidos de clientes"
-//   construirResumen      → arma el panel "Resumen del turno": los platos a cocinar hoy y el avance
-//   abrirResumen          → abre ese panel (pide lo hecho hoy: GET /api/ordenes-produccion/hechos-hoy)
+//   construirResumen      → arma el panel "Resumen del turno": los platos del día elegido (lo que falta y lo hecho) y el avance
+//   abrirResumen          → abre ese panel en un día (09/12: las flechas ‹ › lo vuelven a llamar con otro día). Pide lo hecho
+//                           ese día: GET /api/ordenes-produccion/hechos-hoy?fecha= y GET /api/cocina/cocinados?fecha=
 //   abrirPedidoCocina     → ventana "Detalles" de un pedido a cocina (GET /api/ordenes-produccion/:id, solo lee)
 //   abrirDetallesPedido   → ventana "Detalles" de un pedido de cliente (con lo que ya tiene la pantalla).
 //                           30/11: también quién lo pidió y el total de viandas del pedido
@@ -48,7 +49,11 @@
 // Se declara fuera de DOMContentLoaded para que las demás funciones también lo vean.
 let _tareasActivas = [];          // los pedidos de clientes en preparación (con sus platos a cocinar)
 let _platosParaStock = [];        // los platos de pedidos a cocina sin hacer
-let _hechosHoy = [];              // lo que la cocina marcó "Hecho" hoy (para el resumen)
+let _hechosHoy = [];              // lo que la cocina marcó "Hecho" el día del resumen (para el resumen)
+let _cocinadosHoy = [];           // (09/12) los personalizados ya cocinados de los pedidos que se cocinan el día del resumen
+let diaResumen = '';              // (09/12) el día que muestra el resumen, 'AAAA-MM-DD' ('' = todavía no se abrió: hoy)
+const DIAS_RESUMEN_ATRAS = 7;     // (09/12) el resumen deja ir hasta 7 días para atrás...
+const DIAS_RESUMEN_ADELANTE = 6;  // ...y el administrador hasta 6 para adelante (el cocinero, hasta hoy)
 
 // El cocinero marca "Hecho" y "Listo". Administración (6, 5, 1) ve toda la cocina, solo para mirar.
 const esCocinero = parseInt(localStorage.getItem('usuario_rol') || '0', 10) === FG_ROLES.ROL.COCINERO;
@@ -436,7 +441,8 @@ function cambiarVista(vista) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // construirResumen → arma el panel "Resumen del turno"
-// ENTRADA: tareas, los pedidos de clientes (_tareasActivas). Usa también _platosParaStock y _hechosHoy.
+// ENTRADA: tareas, los pedidos de clientes (_tareasActivas). Usa también _platosParaStock, _hechosHoy, _cocinadosHoy
+//          y diaResumen (09/12: el día que se mira; antes, siempre hoy).
 // SALIDA:  nada. Escribe "Avance: 2 de 8 hechos", la barra y la lista "Platos a cocinar hoy":
 //          primero lo de stock (lo hecho hoy, tachado y con ✓) y después los personalizados de clientes.
 //          "Hoy": en stock, lo que es para hoy; en clientes (24/10), los que se COCINAN hoy (el día hábil anterior a la entrega).
@@ -447,18 +453,27 @@ function cambiarVista(vista) {
 function construirResumen(tareas) {
   const panelBody = document.getElementById('panel-body');
   if (!panelBody) return;
-  const hoy = fechaLocalISO(new Date());                          // hoy, 'AAAA-MM-DD'
+  // El día que se mira (09/12): el de las flechas o, si el panel no se abrió nunca, hoy. 'AAAA-MM-DD'
+  let diaElegido = fechaLocalISO(new Date());
+  // ¿ya se eligió un día? SÍ: se abrió el panel ('2026-12-08') · NO: la pantalla recién carga ('')
+  if (diaResumen) {
+    diaElegido = diaResumen;
+  }
 
-  // 1. Lo de stock: lo pendiente para hoy y lo que ya se hizo hoy
+  // 1. Lo de stock: lo pendiente para ese día y lo que ya se hizo ese día
   const renglones = [];                                           // { nombre, obs, origen, cantidad, hecho }
   _platosParaStock.forEach(plato => {
-    if (plato.fecha_para !== hoy) return;                         // no es para hoy (return = saltear y seguir)
+    if (plato.fecha_para !== diaElegido) return;                  // no es para ese día (return = saltear y seguir)
     renglones.push({ codigo: plato.codigo_plato, nombre: plato.plato, obs: '', origen: 'para stock', pedido: numeroPedido(plato.id_orden, 'cocina'), cantidad: plato.cantidad, hecho: false });
   });
   _hechosHoy.forEach(plato => {
     renglones.push({ codigo: plato.codigo_plato, nombre: plato.plato, obs: '', origen: 'para stock', pedido: numeroPedido(plato.id_orden, 'cocina'), cantidad: plato.cantidad, hecho: true });
   });
   // (28/10: cada renglón lleva también su código, para la pastillita: { codigo: 'F3', … })
+  // (09/12) Los personalizados de clientes que ya se cocinaron, tachados como lo hecho de stock
+  _cocinadosHoy.forEach(plato => {
+    renglones.push({ codigo: plato.codigo_plato, nombre: plato.plato || '—', obs: plato.observaciones_plato || '', origen: 'cliente', pedido: numeroPedido(plato.id_pedido, 'cliente'), cantidad: plato.cantidad, hecho: true });
+  });
 
   // 2. Los personalizados que se cocinan hoy (24/10: por día de cocina; antes, por fecha de entrega).
   //    flatMap: de cada pedido saca sus platos y los junta en una sola lista (así no hay un forEach adentro de otro).
@@ -467,7 +482,7 @@ function construirResumen(tareas) {
     pedido.pedido_detalles.map(det => ({ det: det, idPedido: pedido.id, diaCocina: pedido.dia_cocina }))
   );
   platosClientes.forEach(item => {
-    if (item.diaCocina !== hoy) return;                           // no se cocina hoy (return = saltear y seguir)
+    if (item.diaCocina !== diaElegido) return;                    // no se cocina ese día (return = saltear y seguir)
     renglones.push({
       codigo: item.det?.productos?.codigo_plato,
       nombre: item.det?.productos?.nombre || '—',
@@ -486,7 +501,7 @@ function construirResumen(tareas) {
   document.getElementById('barraAvanceResumen').style.width = porcentaje + '%';   // la barra verde (el ancho cambia con el avance)
 
   if (renglones.length === 0) {
-    panelBody.innerHTML = '<p class="panel-vacio">No hay platos para cocinar hoy.</p>';
+    panelBody.innerHTML = '<p class="panel-vacio">No hay platos para este día.</p>';
     return;
   }
 
@@ -548,26 +563,77 @@ function construirResumen(tareas) {
 
 
 // ─────────────────────────────────────────────────────────────────────────────
-// abrirResumen → abre el panel "Resumen del turno" (el botón de arriba a la derecha)
-// ENTRADA: nada
-// SALIDA:  nada. Abre el panel, escribe "Hoy, miércoles 28/10", pide lo hecho hoy y arma la lista.
-//          Si lo hecho hoy no se pudo pedir, la lista sale igual (sin los tachados).
+// abrirResumen → abre el panel "Resumen del turno" en un día (el botón de arriba a la derecha y las flechas ‹ ›)
+// ENTRADA: dia, 'AAAA-MM-DD' (las flechas lo mandan en su data-dia). Sin nada (el botón de arriba): hoy.
+// SALIDA:  nada. Abre el panel, escribe "Hoy, miércoles 09/12" (u otro día: "Martes 08/12"), deja las flechas
+//          apuntando al día de antes y al de después, pide lo hecho ESE día (stock y clientes) y arma la lista.
+//          Si lo hecho no se pudo pedir, la lista sale igual (sin los tachados).
+// Ej: abrirResumen() → hoy · la flecha ‹ → abrirResumen('2026-12-08') → "Martes 08/12"
+// Hasta dónde se puede ir: 7 días para atrás; para adelante, el cocinero hasta hoy y el administrador hasta 6 días.
 // ─────────────────────────────────────────────────────────────────────────────
-async function abrirResumen() {
-  const hoy = new Date();
-  const diaHoy = describirDia(fechaLocalISO(hoy));               // para el "28/10"
-  document.getElementById('fechaResumen').textContent = 'Hoy, ' + NOMBRES_DIAS[hoy.getDay()].toLowerCase() + ' ' + diaHoy.diaMes;
-  document.getElementById('panel-body').innerHTML = '<p class="panel-vacio">Cargando...</p>';
-  document.getElementById('fondoResumen').style.display = 'block';   // se abre
+async function abrirResumen(dia) {
+  // 1. El día que se mira: el que llega o, sin nada, hoy
+  const hoy = fechaLocalISO(new Date());                          // hoy, 'AAAA-MM-DD'
+  let diaElegido = hoy;
+  // ¿vino un día? SÍ: tocaron ‹ o › ('2026-12-08') · NO: tocaron "Resumen del turno" (undefined)
+  if (dia) {
+    diaElegido = dia;
+  }
+  diaResumen = diaElegido;                                        // construirResumen dibuja este día
 
+  // 2. El título: "Hoy, miércoles 09/12" o "Martes 08/12"
+  const fecha = parseFechaLocal(diaElegido);                      // el día como fecha (a medianoche)
+  const nombreDia = NOMBRES_DIAS[fecha.getDay()];                 // "Miércoles"
+  const diaMes = describirDia(diaElegido).diaMes;                 // "09/12"
+  let titulo = nombreDia + ' ' + diaMes;                          // "Martes 08/12"
+  // ¿es hoy? SÍ: '2026-12-09' · NO: '2026-12-08'
+  if (diaElegido === hoy) {
+    titulo = 'Hoy, ' + nombreDia.toLowerCase() + ' ' + diaMes;    // "Hoy, miércoles 09/12"
+  }
+  document.getElementById('fechaResumen').textContent = titulo;
+
+  // 3. Las flechas: a qué día lleva cada una y si se puede tocar.
+  //    "AAAA-MM-DD" se compara como texto. Ej (hoy 09/12, cocinero): ‹ lleva al 08/12 (sí) · › lleva al 10/12 (no: es mañana)
+  const anterior = fechaLocalISO(new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate() - 1));
+  const siguiente = fechaLocalISO(new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate() + 1));
+  const fechaHoy = parseFechaLocal(hoy);
+  const limiteAtras = fechaLocalISO(new Date(fechaHoy.getFullYear(), fechaHoy.getMonth(), fechaHoy.getDate() - DIAS_RESUMEN_ATRAS));
+  let limiteAdelante = hoy;                                       // el cocinero: hasta hoy
+  // ¿es el administrador o el dueño? SÍ: rol 6, 5 o 1 · NO: el cocinero
+  if (!esCocinero) {
+    limiteAdelante = fechaLocalISO(new Date(fechaHoy.getFullYear(), fechaHoy.getMonth(), fechaHoy.getDate() + DIAS_RESUMEN_ADELANTE));
+  }
+  const botonAnterior = document.getElementById('botonDiaAnterior');
+  const botonSiguiente = document.getElementById('botonDiaSiguiente');
+  botonAnterior.dataset.dia = anterior;
+  botonAnterior.disabled = anterior < limiteAtras;                // más atrás de 7 días: apagada
+  botonSiguiente.dataset.dia = siguiente;
+  botonSiguiente.disabled = siguiente > limiteAdelante;           // más adelante del límite: apagada
+
+  document.getElementById('panel-body').innerHTML = '<p class="panel-vacio">Cargando...</p>';
+  document.getElementById('fondoResumen').style.display = 'block';   // se abre (si ya estaba abierto, sigue igual)
+
+  // 4. Lo hecho ese día en "Para stock"
   try {
-    const respuesta = await apiFetch('/api/ordenes-produccion/hechos-hoy');
+    const respuesta = await apiFetch('/api/ordenes-produccion/hechos-hoy?fecha=' + diaElegido);
     if (!respuesta.ok) throw new Error('HTTP ' + respuesta.status);  // si el servidor dio error, va al catch
     _hechosHoy = await respuesta.json();
   } catch (error) {
-    console.error('No se pudo cargar lo hecho hoy:', error);     // el detalle a la consola
+    console.error('No se pudo cargar lo hecho:', error);          // el detalle a la consola
     _hechosHoy = [];                                              // la lista sale sin los hechos
   }
+
+  // 5. (09/12) Los personalizados ya cocinados de los pedidos que se cocinan ese día
+  try {
+    const respuesta = await apiFetch('/api/cocina/cocinados?fecha=' + diaElegido);
+    if (!respuesta.ok) throw new Error('HTTP ' + respuesta.status);  // si el servidor dio error, va al catch
+    _cocinadosHoy = await respuesta.json();
+  } catch (error) {
+    console.error('No se pudieron cargar los cocinados:', error); // el detalle a la consola
+    _cocinadosHoy = [];                                           // la lista sale sin los cocinados
+  }
+
+  // 6. Se dibuja ese día
   construirResumen(_tareasActivas);
 }
 

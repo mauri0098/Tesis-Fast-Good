@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="es">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Seguimiento - Fast Good</title>
+  <link rel="icon" href="/src/assets/img/logo.webp" type="image/webp"/>
+  <!-- Letra: Inter, la del panel -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/compartido/global.css" />
+  <link rel="stylesheet" href="/pantallas/seguimiento/seguimiento.css" />
+</head>
+
+<body>
+  <!-- Arriba: no buscan nada de la página. guard.js revisa el login y el rol (solo dueño y sistema) antes que nada -->
+  <script src="/compartido/roles.js"></script>
+  <script src="/compartido/guard.js"></script>
+  <script src="/compartido/api.js"></script>
+  <script src="/compartido/escape.js"></script>
+  <script src="/compartido/paginacion.js"></script>
+  <script src="/compartido/adminSidebar.js"></script>
+
+  <div class="admin-content">
+    <!-- Título -->
+    <header class="seguimiento-encabezado">
+      <p class="seguimiento-ruta">Pedido · Seguimiento</p>
+      <h1>Seguimiento</h1>
+      <p class="seguimiento-bajada">Dónde está cada pedido ahora y todo lo que le pasó.</p>
+    </header>
+
+    <!-- El buscador: busca al tocar "Buscar" o Enter (no con cada letra) -->
+    <form id="formBuscarSeguimiento" class="seguimiento-buscador" autocomplete="off">
+      <input type="search" id="buscadorSeguimiento" class="casillero-buscar-seguimiento" maxlength="50"
+             placeholder="Número de pedido o nombre del cliente…" aria-label="Buscar pedido" />
+      <button type="submit" class="boton-buscar-seguimiento">Buscar</button>
+    </form>
+
+    <!-- La tabla de pedidos (las filas las dibuja renderizarResultados) -->
+    <section class="tarjeta-seguimiento">
+      <p id="tituloResultados" class="titulo-lista-seguimiento">Pedidos en curso</p>
+      <div class="tabla-seguimiento-scroll">
+        <table class="grilla-fg tabla-seguimiento">
+          <thead>
+            <tr>
+              <th>Pedido</th>
+              <th>Cliente</th>
+              <th>Entrega</th>
+              <th>Estado</th>
+              <th class="columna-ver"><span class="solo-lector">Ver</span></th>
+            </tr>
+          </thead>
+          <tbody id="contenedorResultados">
+            <tr><td colspan="5" class="seguimiento-vacio">Cargando…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <!-- Abajo de la tabla: "Mostrando 15 de 42 pedidos" y los botones ‹ 1 2 3 › (los pone crearPaginacion, de paginacion.js) -->
+      <div class="pie-tabla">
+        <span id="contadorSeguimiento"></span>
+        <div id="paginacionSeguimiento" class="paginacion"></div>
+      </div>
+    </section>
+
+    <!-- VENTANA: el seguimiento de un pedido. Tocar afuera, la ✕ o Escape la cierra.
+         Adentro lo dibuja renderizarSeguimiento -->
+    <div id="fondoSeguimiento" class="fondo-seguimiento" hidden>
+      <div class="ventana-seguimiento" role="dialog" aria-modal="true" aria-label="Seguimiento del pedido">
+        <button type="button" id="botonCerrarSeguimiento" class="boton-cerrar-seguimiento" aria-label="Cerrar">✕</button>
+        <div id="contenedorSeguimiento" class="contenido-ventana-seguimiento"></div>
+      </div>
+    </div>
+
+    <script src="/pantallas/seguimiento/seguimiento.js"></script>
+  </div>
+  <!-- cierra admin-content -->
+
+<script>
+  // Muestra el body apenas están el HTML y el CSS (igual que las otras pantallas del panel; la regla que lo esconde está en global.css)
+  document.addEventListener('DOMContentLoaded', () => document.body.classList.add('cargada'));
+  setTimeout(() => document.body.classList.add('cargada'), 2000);
+</script>
+</body>
+
+</html>

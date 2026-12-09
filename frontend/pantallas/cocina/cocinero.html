@@ -151,7 +151,12 @@
     <div class="cabecera-resumen">
       <div>
         <h3 class="titulo-resumen">Resumen del turno</h3>
-        <p id="fechaResumen" class="fecha-resumen"></p>
+        <!-- (09/12) El día que se mira y las flechas para ir al de antes o al de después (las maneja abrirResumen) -->
+        <div class="resumen-dias">
+          <button type="button" id="botonDiaAnterior" class="boton-dia-resumen" onclick="abrirResumen(this.dataset.dia)" aria-label="Día anterior">‹</button>
+          <p id="fechaResumen" class="fecha-resumen"></p>
+          <button type="button" id="botonDiaSiguiente" class="boton-dia-resumen" onclick="abrirResumen(this.dataset.dia)" aria-label="Día siguiente">›</button>
+        </div>
       </div>
       <button id="btn-toggle-panel" type="button" class="boton-cerrar-redondo" onclick="cerrarVentanaCocina('fondoResumen')" aria-label="Cerrar">
         <svg aria-hidden="true"><use href="#icono-cerrar"></use></svg>
@@ -166,7 +171,7 @@
       <div class="barra-avance"><div id="barraAvanceResumen" class="relleno-avance"></div></div>
     </div>
     <div class="cuerpo-resumen">
-      <p class="titulo-seccion-ventana">Platos a cocinar hoy</p>
+      <p class="titulo-seccion-ventana">Platos del día</p>
       <div class="panel-body" id="panel-body">
         <p class="panel-vacio">Cargando...</p>
       </div>

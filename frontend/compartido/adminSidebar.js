@@ -36,6 +36,7 @@
     { ruta: 'pantallas/inicio/admin.html',                grupo: '',               icono: 'icono-menu-inicio',      nombre: 'Inicio' },
     { ruta: 'pantallas/pedidos/cargarPedido.html',        grupo: 'Pedido',         icono: 'icono-menu-cargar-pedido', nombre: 'Cargar pedido' },  // los de WhatsApp o del local
     { ruta: 'pantallas/pedidos/ConsultarPedidos.html',    grupo: 'Pedido',         icono: 'icono-menu-pedidos',     nombre: 'Consultar Pedidos' },
+    { ruta: 'pantallas/seguimiento/seguimiento.html',     grupo: 'Pedido',         icono: 'icono-menu-seguimiento', nombre: 'Seguimiento' },  // (09/12) solo dueño y sistema (roles.js)
     { ruta: 'pantallas/cocina/cocinero.html',             grupo: 'Pedido',         icono: 'icono-menu-cocina',      nombre: 'Tareas de Cocina' },
     { ruta: 'pantallas/armado/armadoPedidos.html',        grupo: 'Pedido',         icono: 'icono-menu-armado',      nombre: 'Armado de pedidos' },
     { ruta: 'pantallas/envios/Envios.html',               grupo: 'Pedido',         icono: 'icono-menu-envios',      nombre: 'Envíos del Día' },
@@ -58,6 +59,7 @@
   const ICONOS_MENU = `
     <svg class="menu-iconos" aria-hidden="true">
       <symbol id="icono-menu-inicio" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7"></path><path d="M5 10v10h5v-6h4v6h5V10"></path></symbol>
+      <symbol id="icono-menu-seguimiento" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"></circle><path d="M16 16l4.5 4.5"></path><path d="M11 8v3l2 1.5"></path></symbol>
       <symbol id="icono-menu-pedidos" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="2"></rect><path d="M9 8h6M9 12h6M9 16h4"></path></symbol>
       <!-- Cargar pedido: la bolsa con un + adentro (un pedido nuevo) -->
       <symbol id="icono-menu-cargar-pedido" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-1.2 12H6.2z"></path><path d="M9 8V6.5a3 3 0 0 1 6 0V8"></path><path d="M12 11.5v5M9.5 14h5"></path></symbol>

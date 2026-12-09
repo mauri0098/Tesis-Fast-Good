@@ -476,6 +476,444 @@ app.get('/api/cocina/tareas', requireAuth, requireRol(2, 6, 5, 1), async (req, r
   res.json(resultado);
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// GET /api/cocina/cocinados?fecha=AAAA-MM-DD → (09/12) los platos PERSONALIZADOS ya cocinados de los pedidos que se
+//     cocinan ese día (para el Resumen del turno: salen tachados). Solo lee.
+// ENTRADA: ?fecha opcional (sin fecha: hoy en Argentina). El usuario sale del token: un cocinero (rol 2) ve solo sus
+//          platos y los que no tienen cocinero (platoVisibleParaCocinero), igual que en la tabla.
+// SALIDA:  [{ id, id_pedido, codigo_plato, plato, observaciones_plato, cantidad }] · 400 fecha inválida · 500
+// Ej: ?fecha=2026-12-09 → el pedido 252 se entrega el jueves 10 (se cocina el miércoles 9) y su D5 "sin sal" ya está
+//     cocinado → [{ id: 1601, id_pedido: 252, codigo_plato: 'D5', plato: 'pollito teryaki…', observaciones_plato: 'sin sal', cantidad: 2 }]
+// "Ese día" = el día de producción del pedido (diaDeProduccion: el anterior a la entrega, salteando domingo y feriados).
+// La base no guarda la hora en que se cocinó: es "ya cocinado, de un pedido que se cocinaba ese día". No cuenta anulados.
+// ─────────────────────────────────────────────────────────────────────────────
+app.get('/api/cocina/cocinados', requireAuth, requireRol(2, 6, 5, 1), async (req, res) => {
+  // 1. LEER: el día (opcional) y quién mira (del token)
+  let dia = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Cordoba' }).format(new Date());  // hoy, 'AAAA-MM-DD'
+  const vinoFecha = req.query.fecha !== undefined;                // ¿pidieron otro día?
+  const esCocinero = Number(req.usuario.rol) === 2;               // si el que mira es un cocinero
+
+  // 2. REVISAR
+  // ¿vino una fecha? SÍ: ?fecha=2026-12-08 · NO: sin nada (hoy)
+  if (vinoFecha) {
+    dia = leerFechaPara(req.query.fecha);                         // "AAAA-MM-DD" que exista de verdad (null si no)
+  }
+  // ¿la fecha es inválida? SÍ: ?fecha=2026-02-30 · NO: ?fecha=2026-12-08
+  if (dia === null) {
+    return res.status(400).json({ error: 'La fecha es inválida' });
+  }
+
+  // Las entregas que se cocinan ese día: se prueban los 7 días siguientes y quedan los que tienen ese día de producción.
+  // Ej: dia sábado 05/12 → domingo 06 (no se entrega, pero su producción sería el sábado) y lunes 07 → entra; martes 08
+  //     → su producción es el lunes 07 → no entra. Con los dos alcanza: un pedido nunca tiene entrega en domingo/lunes.
+  const fechasEntrega = [];
+  const diaElegido = fechas.parseFechaLocal(dia);                 // el día como fecha (a medianoche)
+  [1, 2, 3, 4, 5, 6, 7].forEach(diasDespues => {
+    const entrega = new Date(diaElegido.getFullYear(), diaElegido.getMonth(), diaElegido.getDate() + diasDespues);
+    const seCocinaEseDia = fechas.fechaLocalISO(fechas.diaDeProduccion(entrega)) === dia;
+    // ¿esa entrega se cocina el día elegido? SÍ: entrega jueves 10 → miércoles 9 · NO: entrega viernes 11 → jueves 10
+    if (seCocinaEseDia) {
+      fechasEntrega.push(fechas.fechaLocalISO(entrega));
+    }
+  });
+
+  try {
+    // 3. PEDIR: los platos personalizados ya cocinados de los pedidos (no anulados) con esas entregas
+    const { data, error } = await supabase
+      .from('pedido_detalles')
+      .select(`
+        id, id_pedido, cantidad, observaciones_plato,
+        pedidos!inner ( fecha_entrega, id_estado ),
+        productos ( nombre, codigo_plato, id_cocinero, planes ( id_cocinero, id_cocinero_suplente ) )
+      `)                                                          // !inner = solo los platos cuyo pedido cumple los filtros
+      .eq('personalizado', true)                                  // solo personalizados (los de heladera nacen "listos")
+      .eq('listo', true)                                          // ya cocinados
+      .in('pedidos.fecha_entrega', fechasEntrega)                 // de pedidos que se cocinan ese día
+      .neq('pedidos.id_estado', 5)                                // sin los anulados
+      .order('id_pedido', { ascending: true });
+
+    // 4. RESPONDER
+    if (error) return errorInterno(res, error);
+    const resultado = [];
+    (data || []).forEach(detalle => {                             // por cada plato cocinado...
+      const loPuedeVer = Boolean(detalle.productos) && platoVisibleParaCocinero(detalle.productos, req.usuario.id);
+      const ocultoAlCocinero = esCocinero && !loPuedeVer;         // un cocinero no ve los platos de otro cocinero
+      // ¿es de otro cocinero? SÍ: lo cocinó Juan y mira Marta · NO: es suyo, no tiene a nadie, o mira el administrador
+      if (ocultoAlCocinero) {
+        return;                                                   // (return = saltear este plato y seguir)
+      }
+      let plato = null;                                           // el nombre del plato (null si no vino)
+      let codigo = null;                                          // su código (ej: "D5")
+      // ¿vino el plato? SÍ: casi siempre · NO: lo borraron de la base (no debería pasar)
+      if (detalle.productos) {
+        plato = detalle.productos.nombre;
+        codigo = detalle.productos.codigo_plato;
+      }
+      resultado.push({
+        id:                  detalle.id,                          // número del renglón
+        id_pedido:           detalle.id_pedido,                   // número del pedido
+        codigo_plato:        codigo,                              // ej: "D5"
+        plato:               plato,                               // ej: "pollito teryaki con calabacin"
+        observaciones_plato: detalle.observaciones_plato,         // ej: "sin sal"
+        cantidad:            detalle.cantidad                     // cuántas viandas
+      });
+    });
+    res.json(resultado);
+  } catch (e) {
+    errorInterno(res, e);
+  }
+});
+
+/* ======================================================
+   API SEGUIMIENTO (09/12) — pantalla "Seguimiento" del dueño: dónde está un pedido ahora y qué le pasó.
+   Solo LEEN. Solo dueño (5) y administrador del sistema (6).
+   ====================================================== */
+
+// Los nombres de los estados (los mismos de la tabla estados), para no preguntarlos cada vez
+const NOMBRES_ESTADO = { 1: 'Registrado', 2: 'En Preparación', 3: 'Listo para entregar', 4: 'Entregado', 5: 'Anulado', 6: 'Por armar' };
+const ESTADOS_EN_CURSO = [1, 2, 6, 3];       // los que todavía no terminaron (ni entregados ni anulados)
+const LARGO_MAXIMO_BUSQUEDA = 50;            // lo más largo que se puede buscar
+const TOPE_SEGUIMIENTO = 200;                // cuántos pedidos manda la lista como mucho (la pantalla los muestra de a 15 por página)
+// (09/12) Cuántos puntos de la barrita "Entró · Cocina · Armado · Entregado" están prendidos, según el estado.
+// Ej: 6 Por armar → 2 (entró y ya se cocinó) · 3 Listo → 3 (ya se armó) · 5 Anulado → 0 (la barrita sale en rojo)
+const AVANCE_POR_ESTADO = { 1: 1, 2: 1, 6: 2, 3: 3, 4: 4, 5: 0 };
+const DIAS_CORTOS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+
+// Fecha y hora de Argentina para mostrar. Ej: '2026-12-09T19:33:44+00:00' → "09/12 16:33"
+// ("en-CA" da los números con dos cifras: '2026-12-09, 16:33'; de ahí se toman el día, el mes y la hora)
+const RELOJ_ARGENTINA = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Argentina/Cordoba', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+});
+const FORMATO_FECHA_HORA = {
+  format(fecha) {
+    const texto = RELOJ_ARGENTINA.format(fecha);                  // '2026-12-09, 16:33'
+    return texto.slice(8, 10) + '/' + texto.slice(5, 7) + ' ' + texto.slice(12, 17);   // "09/12 16:33"
+  }
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GET /api/seguimiento/pedidos?buscar= → la lista de la izquierda de "Seguimiento"
+// ENTRADA: ?buscar opcional. Sin nada: los pedidos EN CURSO (1, 2, 6 y 3), por fecha de entrega. Con un número: ese pedido.
+//          Con texto: los pedidos cuyo cliente lo contiene (de cualquier estado), del más nuevo al más viejo.
+// SALIDA:  [{ id, cliente, entrega, id_estado, estado }] (hasta 200; la pantalla los pagina) · 400 búsqueda inválida · 500
+// Ej: ?buscar=tomás → [{ id: 252, cliente: 'PRUEBA H – Tomás (semana)', entrega: 'jue 10/12', id_estado: 3, estado: 'Listo para entregar' }]
+// ─────────────────────────────────────────────────────────────────────────────
+app.get('/api/seguimiento/pedidos', requireAuth, requireRol(6, 5), async (req, res) => {
+  // 1. LEER: lo que se busca ('' si no vino nada)
+  let buscar = '';
+  const vinoBusqueda = req.query.buscar !== undefined;
+
+  // 2. REVISAR
+  // ¿vino una búsqueda? SÍ: ?buscar=tomás · NO: sin nada (los en curso)
+  if (vinoBusqueda) {
+    buscar = req.query.buscar;
+  }
+  // ¿no es un texto? SÍ: ?buscar=a&buscar=b (llega una lista) · NO: ?buscar=tomás
+  if (typeof buscar !== 'string') {
+    return res.status(400).json({ error: 'La búsqueda es inválida' });
+  }
+  buscar = buscar.trim();
+  // ¿es demasiado larga? SÍ: 51 letras o más · NO: "tomás"
+  if (buscar.length > LARGO_MAXIMO_BUSQUEDA) {
+    return res.status(400).json({ error: 'La búsqueda es muy larga (hasta 50 letras)' });
+  }
+  const esNumero = /^\d+$/.test(buscar);                          // solo dígitos. Ej: "252" → sí · "tomás" → no
+  const numeroPedido = Number(buscar);
+  const numeroFueraDeRango = esNumero && numeroPedido > ENTERO_MAXIMO_BASE;
+  // ¿el número es más grande de lo que entra en la base? SÍ: 99999999999 · NO: 252
+  if (numeroFueraDeRango) {
+    return res.status(400).json({ error: 'Número de pedido inválido' });
+  }
+
+  // 3. PEDIR: una consulta distinta según lo que se busca (cada una con su filtro de supabase, nunca texto pegado)
+  let consulta = supabase
+    .from('pedidos')
+    .select('id, cliente_nombre, fecha_entrega, id_estado')
+    .limit(TOPE_SEGUIMIENTO);
+  // ¿qué se busca? SÍ nada: los que no terminaron, por entrega · un número: ese pedido · un texto: el cliente lo contiene
+  if (buscar === '') {
+    consulta = consulta.in('id_estado', ESTADOS_EN_CURSO).order('fecha_entrega', { ascending: true }).order('id', { ascending: true });
+  } else if (esNumero) {
+    consulta = consulta.eq('id', numeroPedido);
+  } else {
+    // % y _ son comodines de ilike: se escapan con \ para que se busquen tal cual. Ej: "50%" → "50\%"
+    const textoEscapado = buscar.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+    consulta = consulta.ilike('cliente_nombre', '%' + textoEscapado + '%').order('id', { ascending: false });
+  }
+
+  try {
+    const { data, error } = await consulta;
+
+    // 4. RESPONDER: una fila por pedido, lista para dibujar
+    if (error) return errorInterno(res, error);
+    const filas = [];
+    (data || []).forEach(pedido => {
+      let entrega = '—';                                          // sin fecha (no debería pasar)
+      // ¿tiene fecha de entrega? SÍ: '2026-12-10' · NO: null
+      if (pedido.fecha_entrega) {
+        const diaSemana = DIAS_CORTOS[fechas.parseFechaLocal(pedido.fecha_entrega).getDay()];   // "jue"
+        entrega = diaSemana + ' ' + pedido.fecha_entrega.slice(8, 10) + '/' + pedido.fecha_entrega.slice(5, 7);   // '2026-12-10' → "jue 10/12"
+      }
+      filas.push({
+        id:        pedido.id,
+        cliente:   pedido.cliente_nombre,
+        entrega:   entrega,
+        id_estado: pedido.id_estado,
+        estado:    NOMBRES_ESTADO[pedido.id_estado] || 'Sin estado'
+      });
+    });
+    res.json(filas);
+  } catch (e) {
+    errorInterno(res, e);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GET /api/seguimiento/pedidos/:id → el seguimiento de UN pedido (la ventana de "Seguimiento"), ya armado
+// ENTRADA: el número de pedido en la dirección
+// SALIDA:  { pedido: { id, cliente, id_estado, estado, avance, entrega, viandas_total, pago, observaciones },
+//            etapas: [{ titulo, pasos: [{ etapa, fecha, titulo, quien, hecho }] }] } · 400 número inválido · 404 no existe · 500
+//          · entrega, viandas_total y pago: los textos de las 3 cajitas de arriba (ej: "jue 10/12 · Delivery").
+//          · avance: puntos prendidos de la barrita "Entró · Cocina · Armado · Entregado" (0 a 4; 0 = anulado).
+//          · etapas: los pasos YA AGRUPADOS, en orden: "Pedido", "Cocina" (si tiene personalizados), "Armado y entrega".
+//          · Un paso = un renglón: titulo ("Entró por la web"), quien (nombre de pila o ''), fecha ("16:33" si es el mismo
+//            día que entró el pedido, "10/12 09:15" si es otro día, '' si la base no guarda cuándo) y hecho (false = en gris).
+// Ej: /api/seguimiento/pedidos/252 → { pedido: { id: 252, cliente: 'Tomás', estado: 'Listo para entregar', avance: 3,
+//       entrega: 'jue 10/12 · Delivery', viandas_total: '30 viandas · $453.000', pago: 'Efectivo · falta cobrar', … },
+//     etapas: [{ titulo: 'Pedido', pasos: [{ fecha: '09/12 16:33', titulo: 'Entró por la web', quien: '', hecho: true }, …] }, …] }
+// (09/12, más rápido) TODO sale de UNA sola consulta: el pedido con sus platos, sus movimientos de heladera y de insumos,
+//   y los nombres de las personas (antes eran 4 consultas, una tras otra: 1,5 s → ahora 0,3 a 0,6 s).
+// Lo que la base NO guarda (todavía): quién cambió cada estado y cuándo, y quién cocinó cada plato. Por eso esos pasos
+// van sin hora; la hora de la cocina es la de "insumos descontados" (cuando se cocinó el último plato).
+// ─────────────────────────────────────────────────────────────────────────────
+app.get('/api/seguimiento/pedidos/:id', requireAuth, requireRol(6, 5), async (req, res) => {
+  // 1. LEER: el número de pedido
+  const id = Number(req.params.id);
+
+  // 2. REVISAR
+  // ¿no es un entero válido? SÍ: "12abc" · NO: 252
+  const idInvalido = !Number.isInteger(id) || id <= 0 || id > ENTERO_MAXIMO_BASE;
+  if (idInvalido) {
+    return res.status(400).json({ error: 'Número de pedido inválido' });
+  }
+
+  try {
+    // 3. PEDIR: TODO en una sola consulta. "nombre:usuarios!columna" = trae el usuario de esa columna con ese nombre.
+    //    Ej: armador:usuarios!armado_por ( nombre ) → { armador: { nombre: 'Mauricio' } }
+    const { data: pedido, error } = await supabase
+      .from('pedidos')
+      .select(`
+        id, id_usuario, id_estado, total, fecha_pedido, fecha_entrega, metodo_pago, pagado, transferencia_confirmada,
+        cliente_nombre, tipo_entrega, observaciones, armado_en,
+        creador:usuarios!id_usuario ( nombre ),
+        armador:usuarios!armado_por ( nombre ),
+        pedido_detalles (
+          cantidad, personalizado, observaciones_plato, listo,
+          productos (
+            codigo_plato, nombre, id_cocinero,
+            cocinero:usuarios!id_cocinero ( nombre ),
+            planes ( principal:usuarios!id_cocinero ( nombre ), suplente:usuarios!id_cocinero_suplente ( nombre ) )
+          )
+        ),
+        movimientos_viandas ( tipo, cantidad, fecha, usuarios ( nombre ), productos ( codigo_plato ) ),
+        movimientos_stock ( cantidad, unidad, fecha, usuarios ( nombre ), insumos ( nombre ) )
+      `)
+      .eq('id', id)
+      .maybeSingle();
+
+    // 4. RESPONDER si no se puede
+    if (error) return errorInterno(res, error);
+    if (!pedido) return res.status(404).json({ error: 'Pedido no encontrado' });
+
+    // 5. ARMAR
+    const anulado = pedido.id_estado === ESTADO_ANULADO;
+    const detalles = pedido.pedido_detalles || [];
+    // Los movimientos, del más viejo al más nuevo (sort compara de a dos: negativo = a va antes.
+    // Ej: '2026-12-09T19:33' vs '2026-12-09T19:37' → negativo → el de 19:33 va primero)
+    const viandas = (pedido.movimientos_viandas || []).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    const insumos = (pedido.movimientos_stock || []).sort((a, b) => a.fecha.localeCompare(b.fecha));
+
+    // La fecha de un paso: solo la hora si es el mismo día que entró el pedido. Ej: "09/12 16:37" → "16:37"
+    const fechaEntro = FORMATO_FECHA_HORA.format(new Date(pedido.fecha_pedido));   // "09/12 16:33"
+    const diaEntro = fechaEntro.slice(0, 5);                                       // "09/12"
+    const horaOFecha = (fechaISO) => {
+      const fecha = FORMATO_FECHA_HORA.format(new Date(fechaISO));
+      // ¿es el mismo día que entró? SÍ: "09/12 16:37" → "16:37" · NO: "10/12 09:15" queda entero
+      if (fecha.slice(0, 5) === diaEntro) {
+        return fecha.slice(6);
+      }
+      return fecha;
+    };
+
+    // 5.1 Las 3 cajitas de arriba
+    let viandasDelPedido = 0;
+    detalles.forEach(detalle => { viandasDelPedido = viandasDelPedido + Number(detalle.cantidad); });
+    let entrega = 'Sin fecha';
+    // ¿tiene fecha de entrega? SÍ: '2026-12-10' · NO: null (no debería pasar)
+    if (pedido.fecha_entrega) {
+      const diaSemana = DIAS_CORTOS[fechas.parseFechaLocal(pedido.fecha_entrega).getDay()];        // "jue"
+      entrega = diaSemana + ' ' + pedido.fecha_entrega.slice(8, 10) + '/' + pedido.fecha_entrega.slice(5, 7);  // "jue 10/12"
+    }
+    const estaPago = Boolean(pedido.pagado) || Boolean(pedido.transferencia_confirmada);
+    let textoPago = 'falta cobrar';
+    // ¿ya está pago? SÍ: pagado o transferencia confirmada · NO: sin cobrar
+    if (estaPago) {
+      textoPago = 'pagado';
+    }
+
+    const pasos = [];
+
+    // 5.2 PEDIDO: entró (por la web, o lo cargó alguien en el panel)
+    let tituloEntro = 'Entró por la web';
+    let quienCargo = '';
+    // ¿lo cargó alguien del panel? SÍ: no es "Consumidor Final" · NO: lo hizo el cliente en la web
+    if (pedido.id_usuario !== ID_CONSUMIDOR_FINAL) {
+      tituloEntro = 'Lo cargaron en el panel';
+      quienCargo = pedido.creador?.nombre || '';                 // ?. = "si vino el usuario, su nombre"
+    }
+    pasos.push({ etapa: 'pedido', fecha: fechaEntro, titulo: tituloEntro, quien: quienCargo, hecho: true });
+
+    // 5.3 PEDIDO: la heladera. Cada salida (o vuelta) en un renglón, con sus platos. Las del mismo momento van juntas.
+    //     Ej: −17 D5 y −10 SG1 a las 16:33 → "Salieron 27 viandas de la heladera (17 D5, 10 SG1)"
+    const gruposHeladera = {};                                    // { 'venta|2026-12-09T19:33…': { … } }
+    const ordenHeladera = [];
+    viandas.forEach(movimiento => {
+      const clave = movimiento.tipo + '|' + movimiento.fecha;
+      const esNuevo = gruposHeladera[clave] === undefined;
+      // ¿es el primer plato de esa salida? SÍ: el D5 · NO: el SG1 de la misma salida
+      if (esNuevo) {
+        gruposHeladera[clave] = { tipo: movimiento.tipo, fecha: movimiento.fecha, quien: movimiento.usuarios?.nombre || '', total: 0, platos: [] };
+        ordenHeladera.push(clave);
+      }
+      const cantidad = Math.abs(Number(movimiento.cantidad));     // las salidas vienen en negativo: −17 → 17
+      gruposHeladera[clave].total = gruposHeladera[clave].total + cantidad;
+      gruposHeladera[clave].platos.push(cantidad + ' ' + (movimiento.productos?.codigo_plato || '—'));
+    });
+    ordenHeladera.forEach(clave => {
+      const grupo = gruposHeladera[clave];
+      const platos = ' (' + grupo.platos.join(', ') + ')';
+      let titulo = 'Volvieron ' + grupo.total + ' viandas a la heladera' + platos;
+      let quien = grupo.quien;                                    // quién anuló
+      // ¿salieron (venta)? SÍ: al crear el pedido (el "quién" es el mismo que lo cargó: no se repite) · NO: volvieron
+      if (grupo.tipo === 'venta') {
+        titulo = 'Salieron ' + grupo.total + ' viandas de la heladera' + platos;
+        quien = '';
+      }
+      pasos.push({ etapa: 'pedido', fecha: horaOFecha(grupo.fecha), titulo: titulo, quien: quien, hecho: true });
+    });
+
+    // 5.4 PEDIDO: En Preparación (la base no guarda cuándo ni quién)
+    pasos.push({ etapa: 'pedido', fecha: '', titulo: 'Pasó a En Preparación', quien: '', hecho: [2, 6, 3, 4].includes(pedido.id_estado) });
+
+    // 5.5 COCINA: un renglón por plato personalizado (los de heladera no se cocinan), con quién lo cocina.
+    //     Los iguales (mismo plato, mismo texto y los dos cocinados o los dos sin cocinar) van en UN renglón, sumados.
+    //     Ej: 'D5 pollito teryaki "sin sal" ×2' · Marta  (si falta: '… ×2 · falta') · 9 combos con 10 "sin sal" → '×90'
+    const platosCocina = {};                                      // { 'D5|sin sal|true': { titulo, cantidad, quien, hecho } }
+    const ordenCocina = [];
+    detalles.forEach(detalle => {
+      // ¿sale de la heladera? SÍ: no se cocina · NO: es personalizado
+      if (!detalle.personalizado) {
+        return;                                                   // (return = saltear este plato y seguir)
+      }
+      const producto = detalle.productos || {};
+      // Quién lo cocina: el cocinero del plato o, si no tiene, el principal de su plan (y su suplente)
+      let cocinero = producto.cocinero?.nombre || '';
+      const principal = producto.planes?.principal?.nombre || '';
+      const suplente = producto.planes?.suplente?.nombre || '';
+      const usaElDelPlan = !producto.id_cocinero;
+      // ¿el plato no tiene cocinero propio? SÍ: lo cocina el del plan · NO: el suyo
+      if (usaElDelPlan) {
+        cocinero = principal;
+      }
+      const conSuplente = usaElDelPlan && suplente !== '';
+      // ¿el plan tiene suplente? SÍ: "Marta / Juan" · NO: "Marta"
+      if (conSuplente) {
+        cocinero = cocinero + ' / ' + suplente;
+      }
+      // ¿no tiene a nadie? SÍ: lo puede cocinar cualquiera · NO: tiene cocinero
+      if (cocinero === '') {
+        cocinero = 'cualquier cocinero';
+      }
+      const nombrePlato = ((producto.codigo_plato || '') + ' ' + (producto.nombre || '—')).trim() + ' "' + (detalle.observaciones_plato || 'personalizado') + '"';
+      const clave = nombrePlato + '|' + Boolean(detalle.listo);
+      const esNuevo = platosCocina[clave] === undefined;
+      // ¿es el primero con ese plato y ese texto? SÍ: el primer "sin sal" · NO: otro "sin sal" igual (se suma)
+      if (esNuevo) {
+        platosCocina[clave] = { nombre: nombrePlato, cantidad: 0, quien: cocinero, hecho: Boolean(detalle.listo) };
+        ordenCocina.push(clave);
+      }
+      platosCocina[clave].cantidad = platosCocina[clave].cantidad + Number(detalle.cantidad);
+    });
+    ordenCocina.forEach(clave => {
+      const plato = platosCocina[clave];
+      let titulo = plato.nombre + ' ×' + plato.cantidad;
+      // ¿falta cocinarlo? SÍ: todavía no tocaron "✓ Cocinado" · NO: ya está
+      if (!plato.hecho) {
+        titulo = titulo + ' · falta';
+      }
+      pasos.push({ etapa: 'cocina', fecha: '', titulo: titulo, quien: plato.quien, hecho: plato.hecho });
+    });
+
+    // 5.6 COCINA: los insumos descontados (= cuando se cocinó el último plato). Ej: "Insumos descontados: 360 g de pollo"
+    // ¿se descontaron insumos? SÍ: tenía personalizados y ya se cocinaron · NO: todo de heladera, o falta cocinar
+    if (insumos.length > 0) {
+      const textoInsumos = [];
+      insumos.forEach(movimiento => {
+        textoInsumos.push(Number(movimiento.cantidad) + ' ' + (movimiento.unidad || '') + ' de ' + (movimiento.insumos?.nombre || '—'));
+      });
+      pasos.push({ etapa: 'cocina', fecha: horaOFecha(insumos[0].fecha), titulo: 'Insumos descontados: ' + textoInsumos.join(', '), quien: insumos[0].usuarios?.nombre || '', hecho: true });
+    }
+
+    // 5.7 ARMADO Y ENTREGA: el armado (al armarlo pasa a "Listo para entregar": es el mismo momento, va en un renglón)
+    let fechaArmado = '';
+    // ¿se sabe cuándo se armó? SÍ: tiene armado_en · NO: todavía no, o es un pedido viejo
+    if (pedido.armado_en) {
+      fechaArmado = horaOFecha(pedido.armado_en);
+    }
+    const yaEstaListo = Boolean(pedido.armado_en) || [3, 4].includes(pedido.id_estado);
+    pasos.push({ etapa: 'entrega', fecha: fechaArmado, titulo: 'Armado y listo para entregar', quien: pedido.armador?.nombre || '', hecho: yaEstaListo });
+    pasos.push({ etapa: 'entrega', fecha: '', titulo: 'Entregado', quien: '', hecho: pedido.id_estado === 4 });
+
+    // 5.8 Si está anulado: lo que no llegó a pasar ya no va a pasar → se saca, y se agrega "Anulado"
+    let pasosFinales = pasos;
+    // ¿está anulado? SÍ: estado 5 · NO: cualquier otro
+    if (anulado) {
+      pasosFinales = pasos.filter(paso => paso.hecho);
+      pasosFinales.push({ etapa: 'pedido', fecha: '', titulo: 'Anulado', quien: '', hecho: true });
+    }
+
+    // 5.9 Los pasos agrupados por etapa, en orden: la ventana dibuja el título de cada etapa y sus pasos abajo.
+    //     Las que quedan vacías no se mandan. Ej: un pedido todo de heladera no tiene personalizados → no va "Cocina"
+    const etapas = [
+      { clave: 'pedido',  titulo: 'Pedido',           pasos: [] },
+      { clave: 'cocina',  titulo: 'Cocina',           pasos: [] },
+      { clave: 'entrega', titulo: 'Armado y entrega', pasos: [] }
+    ];
+    const etapaPorClave = {};                                     // { pedido: la etapa "Pedido", … }
+    etapas.forEach(etapa => { etapaPorClave[etapa.clave] = etapa; });
+    pasosFinales.forEach(paso => { etapaPorClave[paso.etapa].pasos.push(paso); });
+    const etapasConPasos = etapas.filter(etapa => etapa.pasos.length > 0);
+
+    // 6. RESPONDER
+    res.json({
+      pedido: {
+        id:            pedido.id,
+        cliente:       pedido.cliente_nombre,
+        id_estado:     pedido.id_estado,
+        estado:        NOMBRES_ESTADO[pedido.id_estado] || 'Sin estado',
+        avance:        AVANCE_POR_ESTADO[pedido.id_estado] || 0,
+        entrega:       entrega + ' · ' + (pedido.tipo_entrega || ''),                            // "jue 10/12 · Delivery"
+        viandas_total: viandasDelPedido + ' viandas · $' + Number(pedido.total).toLocaleString('es-AR'),   // "30 viandas · $453.000"
+        pago:          (pedido.metodo_pago || '') + ' · ' + textoPago,                           // "Efectivo · falta cobrar"
+        observaciones: pedido.observaciones || ''
+      },
+      etapas: etapasConPasos
+    });
+  } catch (e) {
+    errorInterno(res, e);
+  }
+});
+
 /* ======================================================
    API PEDIDOS
    ====================================================== */
@@ -3221,16 +3659,27 @@ app.delete('/api/ordenes-produccion/detalles/:id', requireAuth, requireRol(...RO
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/ordenes-produccion/hechos-hoy → lo que la cocina marcó "Hecho" hoy (panel "Hecho hoy" de Producción)
-// ENTRADA: nada (el usuario logueado). Un cocinero (rol 2) ve solo sus platos y los que no tienen cocinero.
-// SALIDA:  [{ id, id_orden, plato, plan, cantidad, marcado_por, fecha_hecho }], del más nuevo al más viejo
+// ENTRADA: el usuario logueado. Un cocinero (rol 2) ve solo sus platos y los que no tienen cocinero.
+//          (09/12) ?fecha=AAAA-MM-DD opcional: lo hecho ESE día (Resumen del turno). Sin fecha: hoy.
+// SALIDA:  [{ id, id_orden, plato, plan, cantidad, marcado_por, fecha_hecho }], del más nuevo al más viejo · 400 fecha inválida
 //          28/10 (código de plato): cada uno trae también su codigo_plato (ej: "F3").
 // Ej: [{ id: 21, id_orden: 9, plato: 'fideos', plan: 'Mantenimiento', cantidad: 2, marcado_por: 'Ana López', fecha_hecho: '2026-10-15T17:32:00+00:00' }]
 // "Hoy" es el día de Argentina (de 00:00 a 24:00 en -03:00; no hay horario de verano), sin importar la hora del servidor.
 // Quién lo marcó sale del renglón "produccion" del cuaderno que generó ese "Hecho".
 // ─────────────────────────────────────────────────────────────────────────────
 app.get('/api/ordenes-produccion/hechos-hoy', requireAuth, requireRol(...ROLES_HELADERA), async (req, res) => {
-  // 1. Hoy y mañana en Argentina, como "AAAA-MM-DD"
-  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());  // "en-CA" escribe AAAA-MM-DD. Ej: '2026-10-15'
+  // 1. El día que se mira y el siguiente, en Argentina, como "AAAA-MM-DD".
+  //    (09/12) ?fecha=AAAA-MM-DD es opcional (la usa el Resumen del turno para ver otro día). Sin fecha: hoy, como siempre.
+  let hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());  // "en-CA" escribe AAAA-MM-DD. Ej: '2026-10-15'
+  const vinoFecha = req.query.fecha !== undefined;                // ¿pidieron otro día?
+  // ¿vino una fecha? SÍ: ?fecha=2026-12-08 · NO: sin nada (Producción)
+  if (vinoFecha) {
+    hoy = leerFechaPara(req.query.fecha);                         // "AAAA-MM-DD" que exista de verdad (null si no)
+  }
+  // ¿la fecha es inválida? SÍ: ?fecha=2026-02-30 · NO: ?fecha=2026-12-08
+  if (hoy === null) {
+    return res.status(400).json({ error: 'La fecha es inválida' });
+  }
   const partes = hoy.split('-');                                  // separa año, mes y día. Ej: ['2026', '10', '15']
   const manana = new Date(Date.UTC(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]) + 1))  // el día siguiente (en Date.UTC los meses van de 0 a 11)...
     .toISOString().slice(0, 10);                                  // ...como "AAAA-MM-DD". Ej: '2026-10-16'

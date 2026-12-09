@@ -949,6 +949,48 @@ p.texto-confirmar {
     font-size: 13px;
 }
 
+/* (09/12) "‹  Hoy, miércoles 09/12  ›": el día del resumen con sus flechas */
+.resumen-dias {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+}
+
+.resumen-dias .fecha-resumen {
+    min-width: 140px;
+    text-align: center;
+    color: var(--titulo);
+    font-weight: 600;
+}
+
+.boton-dia-resumen {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid var(--linea-tabla);
+    border-radius: 50%;
+    background: #fff;
+    color: var(--titulo);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.boton-dia-resumen:hover {
+    border-color: var(--titulo);
+}
+
+/* La flecha que no se puede tocar (más de 7 días para atrás, o un día que todavía no se muestra) */
+.boton-dia-resumen:disabled {
+    opacity: 0.35;
+    cursor: default;
+    border-color: var(--linea-tabla);
+}
+
 /* El avance ("Avance   2 de 8 hechos" y la barra) */
 .avance-resumen {
     flex: none;
