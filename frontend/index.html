@@ -443,12 +443,12 @@
                 <div class="campos-lado-a-lado">
                   <div class="campo">
                     <label for="campo-nombre">Nombre</label>
-                    <input class="casillero" id="campo-nombre" type="text" autocomplete="given-name" aria-describedby="error-nombre">
+                    <input class="casillero" id="campo-nombre" maxlength="50" type="text" autocomplete="given-name" aria-describedby="error-nombre">
                     <p class="campo-error" id="error-nombre"></p>
                   </div>
                   <div class="campo">
                     <label for="campo-apellido">Apellido</label>
-                    <input class="casillero" id="campo-apellido" type="text" autocomplete="family-name" aria-describedby="error-apellido">
+                    <input class="casillero" id="campo-apellido" maxlength="50" type="text" autocomplete="family-name" aria-describedby="error-apellido">
                     <p class="campo-error" id="error-apellido"></p>
                   </div>
                 </div>
@@ -598,14 +598,14 @@
       <div class="campos-login">
         <div class="campo">
           <label class="solo-lectores" for="username">Email o usuario</label>
-          <input class="casillero casillero-login" id="username" type="text" inputmode="email" autocomplete="username" placeholder="Email o usuario" autofocus>
+          <input class="casillero casillero-login" id="username" maxlength="100" type="text" inputmode="email" autocomplete="username" placeholder="Email o usuario" autofocus>
           <p class="aviso-login" id="usernameError"></p>
         </div>
         <div class="campo">
           <label class="solo-lectores" for="password">Contraseña</label>
           <!-- El casillero con el ojito a la derecha (muestra u oculta lo escrito: lo maneja el <script> del final) -->
           <div class="caja-contrasena">
-            <input class="casillero casillero-login" id="password" type="password" autocomplete="current-password" placeholder="Contraseña">
+            <input class="casillero casillero-login" id="password" maxlength="72" type="password" autocomplete="current-password" placeholder="Contraseña">
             <button class="boton-ojo" id="botonVerContrasena" type="button" aria-label="Mostrar contraseña" aria-pressed="false">
               <svg class="icono icono-ojo-abierto" aria-hidden="true" focusable="false"><use href="#icono-ojo"></use></svg>
               <svg class="icono icono-ojo-cerrado" aria-hidden="true" focusable="false"><use href="#icono-ojo-tachado"></use></svg>

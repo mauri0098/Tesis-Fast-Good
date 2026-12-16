@@ -64,7 +64,7 @@ const MOTIVO_FIJO = {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // traerMovimientos → pide al servidor TODOS los movimientos entre las fechas de arriba
-// ENTRADA: nada (lee "Desde" y "Hasta"; vacías = sin límite)
+// ENTRADA: nada (lee "Desde" y "Hasta". 11/12: el servidor pide las dos y de hasta 62 días; si no, muestra su mensaje)
 // SALIDA:  la lista de movimientos, cada uno con sus "partes" para los filtros ([] si falló:
 //          el problema queda en errorMovimientos y la tabla lo muestra)
 // Ej: Desde 16/09 y Hasta 16/10 → GET /api/movimientos?desde=2026-09-16&hasta=2026-10-16 →
@@ -346,7 +346,7 @@ function renderizarInsumosSalida(insumos) {
     renglon.innerHTML = `
       <span role="cell" class="renglon-salida-nombre">${nombre}${textoCategoria}</span>
       <span role="cell"><span class="badge badge-neutra">${escHtml(mostrarCantidad(insumo.stock_actual, insumo.unidad_medida))}</span></span>
-      <span role="cell"><input type="number" min="0" step="any" class="salida-cantidad" aria-label="Cantidad de ${nombre}"></span>
+      <span role="cell"><input type="number" min="0" max="9999999" step="any" class="salida-cantidad" aria-label="Cantidad de ${nombre}"></span>
       <span role="cell"><select class="salida-unidad" aria-label="Unidad de ${nombre}">${opcionesUnidad(insumo.unidad_medida)}</select></span>
       <span class="salida-aviso" hidden></span>
     `;

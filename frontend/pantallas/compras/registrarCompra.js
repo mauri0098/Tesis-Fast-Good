@@ -155,7 +155,7 @@ function renderizarInsumosModal(insumos) {
       <span role="cell" class="renglon-compra-nombre">${nombre}<span class="categoria-renglon-compra">${categoria}</span></span>
       <span role="cell"><span class="${clasePastilla}">${stock}</span></span>
       <span role="cell" class="renglon-compra-minimo">${minimo}</span>
-      <span role="cell"><input type="number" min="0" step="any" placeholder="0" class="compra-cantidad" aria-label="Cantidad de ${nombre}"></span>
+      <span role="cell"><input type="number" min="0" max="9999999" step="any" placeholder="0" class="compra-cantidad" aria-label="Cantidad de ${nombre}"></span>
       <span role="cell">
         <select class="compra-unidad" aria-label="Unidad de ${nombre}">
           ${opcionesUnidad(insumo.unidad_medida)}

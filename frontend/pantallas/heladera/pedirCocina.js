@@ -236,7 +236,7 @@ function renderizarListaPedido() {
       <td class="col-pedir">
         <div class="pp-cantidad">
           <button type="button" class="btn-paso" data-paso="-1" aria-label="Uno menos"><svg aria-hidden="true"><use href="#icono-menos"></use></svg></button>
-          <input type="text" inputmode="numeric" placeholder="0" aria-label="Cantidad a pedir de ${escHtml(plato.nombre)}">
+          <input type="text" inputmode="numeric" maxlength="4" placeholder="0" aria-label="Cantidad a pedir de ${escHtml(plato.nombre)}">
           <button type="button" class="btn-paso btn-paso-mas" data-paso="1" aria-label="Uno más"><svg aria-hidden="true"><use href="#icono-mas"></use></svg></button>
         </div>
       </td>`;

@@ -736,6 +736,7 @@ function agregarFilaInsumo(insumoExistente) {
   const inputCantidad = document.createElement('input');
   inputCantidad.type      = 'number';
   inputCantidad.min       = '0.01';
+  inputCantidad.max       = '9999999';   // 16/12: el mismo tope que el servidor
   inputCantidad.step      = '0.01';
   inputCantidad.className = 'ed-cantidad';
   if (insumoExistente && insumoExistente.cantidad_necesaria) {

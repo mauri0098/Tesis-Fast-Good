@@ -246,7 +246,7 @@
               <!-- Cargar rápido: actúa sobre los platos que se ven -->
               <div class="carga-rapida" title="Actúa sobre los platos que se ven">
                 <span class="carga-rapida-titulo">Cargar rápido:</span>
-                <input id="pRapidoCantidad" type="number" min="1" step="1" placeholder="Cant." aria-label="Cantidad para cargar rápido">
+                <input id="pRapidoCantidad" max="1000" type="number" min="1" step="1" placeholder="Cant." aria-label="Cantidad para cargar rápido">
                 <button type="button" class="btn-rapido" onclick="cargaRapida('cada')">A cada uno</button>
                 <button type="button" class="btn-rapido" onclick="cargaRapida('repartir')">Repartir</button>
                 <button type="button" class="btn-rapido btn-limpiar" onclick="cargaRapida('limpiar')">Limpiar</button>
@@ -398,7 +398,7 @@
       <div class="cuerpo-descarte">
         <div class="campos-descarte">
           <label class="campo-descarte">Cantidad
-            <input id="dCantidad" type="number" min="1" step="1" placeholder="Ej: 2">
+            <input id="dCantidad" max="1000" type="number" min="1" step="1" placeholder="Ej: 2">
           </label>
           <label class="campo-descarte">Motivo
             <select id="dMotivo">

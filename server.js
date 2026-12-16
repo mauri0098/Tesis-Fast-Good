@@ -40,7 +40,7 @@ const { leerToken, requireAuth, requireRol } = require('./backend/middlewares/au
 const { manejadorErrores } = require('./backend/middlewares/manejadorErrores');
 const { MENSAJE_ERROR_INTERNO, mensajeInterno, errorInterno } = require('./backend/utils/errores');
 const { METODOS_PAGO, ESTADO_ANULADO, ESTADO_POR_ARMAR, OFFSET_ARGENTINA, BUCKET_IMAGENES_PRODUCTOS, EXTENSIONES_IMAGEN, TAMANIO_MAX_IMAGEN, ENTERO_MAXIMO_BASE } = require('./backend/utils/constantes');
-const { leerFechaPara, leerPeriodo, leerIdPlan } = require('./backend/utils/validaciones');
+const { leerFechaPara, leerPeriodo, leerIdPlan, revisarLargos } = require('./backend/utils/validaciones');
 const { calcularFaltantes, unirConY, convertirACantidadBase, FACTOR_UNIDAD } = require('./backend/utils/cuentasInsumos');
 const { platoVisibleParaCocinero } = require('./backend/utils/platosDelCocinero');
 const { nombreDeUsuario, origenDeRenglonStock, armarMovimientos } = require('./backend/utils/listaMovimientos');
@@ -234,6 +234,20 @@ async function descontarStockPedido(pedidoId, idUsuario) {
    API AUTENTICACIÓN
    ====================================================== */
 
+// Los largos máximos de los datos de un usuario (16/12). Los usan registro, crear usuario y editar usuario
+// con revisarLargos (backend/utils/validaciones.js). Cada renglón: [campo del body, nombre para el mensaje, máximo].
+// Ej de uso: revisarLargos(req.body, LARGOS_USUARIO) → 'El nombre admite hasta 50 caracteres' o null
+// La contraseña va hasta 72: bcrypt (lo que la guarda cifrada) solo mira los primeros 72 caracteres.
+const LARGOS_USUARIO = [
+  ['nombre',         'El nombre',             50],
+  ['apellido',       'El apellido',           50],
+  ['nombre_usuario', 'El nombre de usuario',  30],
+  ['email',          'El email',             100],
+  ['telefono',       'El teléfono',           30],
+  ['direccion',      'La dirección',         200],
+  ['contraseña',     'La contraseña',         72]
+];
+
 // POST /api/login → Validar credenciales de usuario
 app.post('/api/login', limiteLogin, async (req, res) => {
   // Aceptar 'nombre', 'nombre_usuario', 'usuario' o 'email' desde el frontend
@@ -251,6 +265,14 @@ app.post('/api/login', limiteLogin, async (req, res) => {
   // Validar que se envíen usuario y contraseña
   if (!identificador || !passwordPlano) {
     return res.status(400).json({ error: 'Usuario y contraseña son requeridos' });
+  }
+
+  // (16/12) Largos máximos: el usuario hasta 100 y la contraseña hasta 72 (bcrypt solo mira los primeros 72).
+  // Protege: que nadie mande una contraseña de un millón de letras para hacer trabajar de más al servidor.
+  const datosLoginInvalidos = identificador.length > 100 || typeof passwordPlano !== 'string' || passwordPlano.length > 72;
+  // ¿el usuario o la contraseña son muy largos (o la contraseña no es texto)? SÍ: 1000 letras · NO: 'cele' y su clave
+  if (datosLoginInvalidos) {
+    return res.status(400).json({ error: 'Usuario o contraseña inválidos' });
   }
 
   try {
@@ -353,6 +375,13 @@ app.post('/api/register', limiteRegistro, async (req, res) => {
 
   if (!nombre || !apellido || !email || !contraseña) {
     return res.status(400).json({ error: 'Nombre, apellido, email y contraseña son requeridos' });
+  }
+
+  // (16/12) Ningún texto pasa su largo máximo (LARGOS_USUARIO, más abajo)
+  const largoMalRegistro = revisarLargos(req.body, LARGOS_USUARIO);
+  // ¿algún texto es muy largo? SÍ: un nombre de 60 letras · NO: 'Ana'
+  if (largoMalRegistro) {
+    return res.status(400).json({ error: largoMalRegistro });
   }
 
   try {
@@ -918,22 +947,12 @@ app.get('/api/seguimiento/pedidos/:id', requireAuth, requireRol(6, 5), async (re
    API PEDIDOS
    ====================================================== */
 
-// Precio que se cobra por un producto: el de lista con su descuento (%) aplicado.
-// Mismo redondeo que muestra el catálogo (index.js → precioEfectivo). Es la única regla de precio del servidor.
-function precioFinal(producto) {
-  const precio    = Number(producto.precio);
-  const descuento = Number(producto.descuento) || 0;
-  return descuento > 0 ? Math.round(precio * (1 - descuento / 100)) : precio;
-}
-
 // "Hoy" en Argentina como Date de calendario (medianoche local del servidor), para operar con fechas.js.
 // El servidor puede correr en UTC: a las 22 h de Argentina, su "hoy" ya sería mañana.
 function hoyArgentina() {
   const iso = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Cordoba' }).format(new Date()); // 'YYYY-MM-DD'
   return fechas.parseFechaLocal(iso);
 }
-
-const CANTIDAD_MAXIMA_POR_PLATO = 100;
 
 // Valores permitidos (lista cerrada) y largo máximo de lo que manda el formulario público
 const TIPOS_ENTREGA = ['Delivery', 'Retiro en local'];
@@ -946,158 +965,6 @@ const LARGO_MAXIMO_PEDIDO = [
 // Usuario "Consumidor Final" de los pedidos sin login (rol 4, nadie puede iniciar sesión con él).
 // Lo crea sql/usuario_consumidor_final.sql. Antes acá estaba el id de un usuario admin.
 const ID_CONSUMIDOR_FINAL = 'b344f2e8-cd3c-42af-953c-7d97cada6c63';
-
-// POST /api/pedidos → crea un pedido. Es público (lo usa el formulario sin login).
-// El navegador solo dice qué productos y cuántos: los precios y el total los calcula el servidor
-// (se ignora el "total" del body), y la fecha de entrega tiene que respetar las 48 hs hábiles.
-app.post('/api/pedidos', limitePedidos, async (req, res) => {
-  const {
-    items,
-    cliente_nombre,
-    cliente_direccion,
-    cliente_telefono,
-    cliente_email,
-    fecha_entrega,
-    metodo_pago,
-    observaciones,
-    barrio_id,
-    tipo_entrega
-  } = req.body;
-
-  // 1. Renglones: producto (entero) y cantidad (entero entre 1 y 100)
-  if (!Array.isArray(items) || items.length === 0) {
-    return res.status(400).json({ error: 'El pedido no tiene platos' });
-  }
-  for (const item of items) {
-    const cantidad = Number(item?.cantidad);
-    if (!Number.isInteger(Number(item?.producto_id))) {
-      return res.status(400).json({ error: 'Hay un plato con un identificador inválido' });
-    }
-    if (!Number.isInteger(cantidad) || cantidad < 1 || cantidad > CANTIDAD_MAXIMA_POR_PLATO) {
-      return res.status(400).json({ error: `La cantidad de cada plato tiene que ser un número entero entre 1 y ${CANTIDAD_MAXIMA_POR_PLATO}` });
-    }
-  }
-
-  // Datos del cliente, método de pago y tipo de entrega: valores conocidos y largo máximo
-  if (!METODOS_PAGO.includes(metodo_pago)) {
-    return res.status(400).json({ error: 'Método de pago inválido' });
-  }
-  if (tipo_entrega != null && !TIPOS_ENTREGA.includes(tipo_entrega)) {
-    return res.status(400).json({ error: 'Tipo de entrega inválido' });
-  }
-  for (const [campo, nombre, maximo] of LARGO_MAXIMO_PEDIDO) {
-    const valor = req.body[campo];
-    if (valor != null && (typeof valor !== 'string' || valor.length > maximo)) {
-      return res.status(400).json({ error: `${nombre} admite hasta ${maximo} caracteres` });
-    }
-  }
-
-  // 2. Fecha de entrega: obligatoria, día hábil y al menos 48 hs hábiles después de hoy (misma regla que el formulario)
-  if (!fecha_entrega || !FORMATO_FECHA.test(fecha_entrega)) {
-    return res.status(400).json({ error: 'La fecha de entrega es obligatoria (formato AAAA-MM-DD)' });
-  }
-  const entrega = fechas.parseFechaLocal(fecha_entrega);
-  const primeraFecha = fechas.fechaLocalISO(fechas.sumarDiasHabiles(hoyArgentina(), 2));
-  if (!fechas.esDiaHabil(entrega)) {
-    return res.status(400).json({ error: 'Ese día no entregamos: las entregas son de martes a sábado (sin feriados)' });
-  }
-  if (fecha_entrega < primeraFecha) {
-    return res.status(400).json({
-      error: `La primera fecha de entrega disponible es el ${fechas.fechaDDMMAAAA(fechas.parseFechaLocal(primeraFecha))} (48 hs hábiles)`
-    });
-  }
-
-  // 3. Productos: tienen que existir, estar activos y tener precio
-  const productoIds = [...new Set(items.map(item => Number(item.producto_id)))];
-  const { data: productosDB, error: errorProductos } = await supabase
-    .from('productos')
-    .select('id, nombre, precio, descuento, activo')
-    .in('id', productoIds);
-
-  if (errorProductos) return errorInterno(res, errorProductos);
-
-  const productoPorId = {};
-  (productosDB || []).forEach(p => { productoPorId[p.id] = p; });
-
-  for (const id of productoIds) {
-    const producto = productoPorId[id];
-    if (!producto) {
-      return res.status(400).json({ error: `El producto ${id} no existe` });
-    }
-    if (!producto.activo) {
-      return res.status(400).json({ error: `El plato "${producto.nombre}" ya no está disponible. Sacalo del carrito y volvé a intentar.` });
-    }
-    if (producto.precio == null) {
-      return res.status(400).json({ error: `El plato "${producto.nombre}" no tiene precio cargado` });
-    }
-  }
-
-  // 4. Precios y total calculados acá (se ignora el total del navegador)
-  const renglones = items.map(item => {
-    const producto = productoPorId[Number(item.producto_id)];
-    const cantidad = Number(item.cantidad);
-    const precio_unitario = precioFinal(producto);
-    return { producto, cantidad, precio_unitario };
-  });
-  const total = renglones.reduce((suma, r) => suma + r.cantidad * r.precio_unitario, 0);
-
-  // 5. Guardar el pedido y sus renglones
-  // El usuario sale del token si el cliente está logueado; si no, "Consumidor Final". Nunca del body.
-  const finalUserId = leerToken(req)?.id || ID_CONSUMIDOR_FINAL;
-
-  const { data: pedido, error: errorPedido } = await supabase
-    .from('pedidos')
-    .insert({
-      id_usuario: finalUserId,
-      id_estado: 1,
-      total,
-      cliente_nombre,
-      cliente_direccion,
-      cliente_telefono,
-      cliente_email,
-      fecha_entrega,
-      metodo_pago,
-      observaciones,
-      barrio_id: barrio_id || null,
-      tipo_entrega: tipo_entrega || 'Delivery',
-      pagado: false // Default false
-    })
-    .select()
-    .single();
-
-  if (errorPedido) {
-    return errorInterno(res, errorPedido);
-  }
-
-  const { error: errorItems } = await supabase
-    .from('pedido_detalles')
-    .insert(renglones.map(r => ({
-      id_pedido:       pedido.id,
-      id_producto:     r.producto.id,
-      cantidad:        r.cantidad,
-      precio_unitario: r.precio_unitario
-    })));
-
-  if (errorItems) {
-    // Sin renglones el pedido no sirve: se borra para no dejar un pedido vacío
-    await supabase.from('pedidos').delete().eq('id', pedido.id);
-    return errorInterno(res, errorItems);
-  }
-
-  res.json({
-    mensaje: 'Pedido creado correctamente',
-    pedido,
-    total,
-    // Los renglones con el precio que se cobró (para el resumen de WhatsApp)
-    items: renglones.map(r => ({
-      producto_id:     r.producto.id,
-      nombre:          r.producto.nombre,
-      cantidad:        r.cantidad,
-      precio_unitario: r.precio_unitario,
-      subtotal:        r.cantidad * r.precio_unitario
-    }))
-  });
-});
 
 // Reglas del pedido de COMBOS (POST /api/pedidos-combos)
 const MAXIMO_COMBOS_POR_PEDIDO       = 10;  // la base controla lo mismo (crear_pedido_combos)
@@ -1115,7 +982,7 @@ const LARGO_MAXIMO_EMAIL             = 100; // la columna pedidos.cliente_email 
 //          las viandas · 429 si se hicieron demasiados pedidos seguidos (limitePedidos) · 500 error interno
 // Ej: 1 combo "PRUEBA Mantenimiento x10" con 8 fideos + 2 fideos "sin sal" → { id_pedido: 250, total: 137000, ... }
 //     y fideos 71 → 63. Con 12 fideos y 16 pedidos → 400 'No quedan suficientes viandas de «fideos»: pediste 16 y quedan 12'.
-// Acá se controlan los datos del cliente (las mismas reglas que POST /api/pedidos) y la FORMA de los combos.
+// Acá se controlan los datos del cliente (los largos máximos de LARGO_MAXIMO_PEDIDO) y la FORMA de los combos.
 // El contenido de cada combo (activo, platos del menú, suma justa, texto personalizado), el precio, el total
 // y la heladera los controla la base: crear_pedido_combos (sql/pedido_combos_funciones.sql), todo o nada.
 // Paso H9: misma entrada, misma salida y mismos mensajes; solo se reescribió con forEach y sin if anidados.
@@ -1176,7 +1043,7 @@ app.post('/api/pedidos-combos', limitePedidos, async (req, res) => {
   if (tipoInvalido) return res.status(400).json({ error: 'Tipo de entrega inválido' });
 
   // 6. Datos del cliente.
-  //    a) Los mismos largos máximos que POST /api/pedidos. Cada renglón de LARGO_MAXIMO_PEDIDO es
+  //    a) Los largos máximos de los datos del cliente. Cada renglón de LARGO_MAXIMO_PEDIDO es
   //       [campo, nombre para el mensaje, largo máximo], ej: ['cliente_nombre', 'El nombre', 100].
   //       find devuelve el PRIMER renglón que no se cumple (o undefined si están todos bien).
   const largoNoCumplido = LARGO_MAXIMO_PEDIDO.find(renglon => {
@@ -2436,19 +2303,153 @@ app.get('/api/insumos', requireAuth, requireRol(6, 5, 1), async (req, res) => {
   res.json(data);
 });
 
+// Los límites de un insumo (15/12): antes no se revisaba nada y entraba stock -5 o un nombre de 1000 letras (500)
+const LARGO_MAXIMO_NOMBRE_INSUMO = 40;         // el nombre de un insumo: hasta 40 letras (hoy el más largo tiene 24). 16/12: era 100
+const UNIDADES_INSUMO = ['g', 'ml', 'u'];      // las 3 unidades de la pantalla de Stock (gramos, mililitros, unidades)
+const CANTIDAD_MAXIMA_INSUMO = 9999999;        // el número más grande que se acepta en un stock
+
+// ─────────────────────────────────────────────────────────────────────────────
+// leerDatosInsumo → revisa los datos de un insumo antes de guardarlo (lo usan crear y editar insumo)
+// ENTRADA: el body { nombre, stock_actual, stock_minimo, unidad_medida, id_categoria_insumo }
+// SALIDA:  { datos: { nombre, stock_actual, stock_minimo, unidad_medida, id_categoria_insumo } } · o { error: 'mensaje' }
+// Ej: { nombre: ' Harina ', stock_actual: 0, stock_minimo: 500, unidad_medida: 'g', id_categoria_insumo: 6 }
+//       → { datos: { nombre: 'Harina', stock_actual: 0, stock_minimo: 500, unidad_medida: 'g', id_categoria_insumo: 6 } }
+//     { …, stock_actual: -5 } → { error: 'El stock tiene que ser un número entre 0 y 9.999.999' }
+// Protege: que nadie (aunque llame a la ruta sin la pantalla) deje un stock negativo, una unidad que no existe
+// o un nombre gigante. Con datos así, la cuenta de faltantes de la cocina da mal.
+// ─────────────────────────────────────────────────────────────────────────────
+function leerDatosInsumo(body) {
+  // 0. Tiene que venir un cuerpo
+  const sinCuerpo = !body || typeof body !== 'object';
+  // ¿no vino nada? SÍ: un pedido sin body · NO: { nombre: 'Harina', … }
+  if (sinCuerpo) {
+    return { error: 'Faltan los datos del insumo' };
+  }
+
+  // 1. El nombre: texto, sin espacios en las puntas, de 1 a 100 letras
+  let nombre = '';
+  if (typeof body.nombre === 'string') { // ¿vino un texto? SÍ: ' Harina ' · NO: 25 o nada
+    nombre = body.nombre.trim();
+  }
+  const nombreInvalido = nombre === '' || nombre.length > LARGO_MAXIMO_NOMBRE_INSUMO;
+  // ¿el nombre está vacío o es muy largo? SÍ: '' o 1000 letras · NO: 'Harina'
+  if (nombreInvalido) {
+    return { error: `Escribí un nombre de hasta ${LARGO_MAXIMO_NOMBRE_INSUMO} letras` };
+  }
+
+  // 2. La unidad: una de las 3 de la pantalla
+  const unidadInvalida = !UNIDADES_INSUMO.includes(body.unidad_medida);
+  // ¿la unidad no es g, ml ni u? SÍ: 'l', 'kilos' · NO: 'g'
+  if (unidadInvalida) {
+    return { error: 'La unidad tiene que ser g, ml o u' };
+  }
+
+  // 3. Los dos stocks: números de 0 a 9.999.999 (la pantalla los manda como número)
+  const stockInvalido = typeof body.stock_actual !== 'number' || !Number.isFinite(body.stock_actual)
+    || body.stock_actual < 0 || body.stock_actual > CANTIDAD_MAXIMA_INSUMO;
+  // ¿el stock no es un número válido? SÍ: -5, 'abc' · NO: 0, 2000
+  if (stockInvalido) {
+    return { error: 'El stock tiene que ser un número entre 0 y 9.999.999' };
+  }
+  const minimoInvalido = typeof body.stock_minimo !== 'number' || !Number.isFinite(body.stock_minimo)
+    || body.stock_minimo < 0 || body.stock_minimo > CANTIDAD_MAXIMA_INSUMO;
+  // ¿el mínimo no es un número válido? SÍ: -1, 'abc' · NO: 0, 500
+  if (minimoInvalido) {
+    return { error: 'El stock mínimo tiene que ser un número entre 0 y 9.999.999' };
+  }
+
+  // 4. La categoría: un número entero mayor a 0
+  const categoriaInvalida = !Number.isInteger(body.id_categoria_insumo) || body.id_categoria_insumo <= 0;
+  // ¿la categoría no es un número entero mayor a 0? SÍ: null, 'x', 0 · NO: 6
+  if (categoriaInvalida) {
+    return { error: 'Elegí una categoría' };
+  }
+
+  return {
+    datos: {
+      nombre: nombre,
+      stock_actual: body.stock_actual,
+      stock_minimo: body.stock_minimo,
+      unidad_medida: body.unidad_medida,
+      id_categoria_insumo: body.id_categoria_insumo
+    }
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// revisarDatosReceta → revisa precio, descuento e insumos de una receta (16/12). La usan crear plato con receta
+// (POST /api/productos/con-receta) y guardar receta (POST /api/recetas).
+// ENTRADA: el body { precio?, descuento?, insumos: [{ id_insumo, cantidad_necesaria, unidad_medida }] }
+// SALIDA:  el mensaje del primer dato malo, o null si está todo bien. Lo obligatorio (que haya insumos) lo revisa cada ruta.
+// Ej: { precio: 15000, descuento: 10, insumos: [{ id_insumo: 4, cantidad_necesaria: 300 }] } → null
+//     { precio: 999999999, … } → 'El precio tiene que ser un número entre 0 y 9.999.999'
+// Protege: que no entre un plato a $999.999.999, un descuento del 500% ni una receta con 10.000.000 g de harina
+// (rompen los totales y la cuenta de faltantes de la cocina).
+// ─────────────────────────────────────────────────────────────────────────────
+function revisarDatosReceta(body) {
+  // 1. El precio (si vino): de 0 a 9.999.999
+  const vinoPrecio = body.precio !== undefined && body.precio !== null;
+  const precioNumero = Number(body.precio);
+  const precioMalo = vinoPrecio && (!Number.isFinite(precioNumero) || precioNumero < 0 || precioNumero > CANTIDAD_MAXIMA_INSUMO);
+  // ¿vino un precio que no sirve? SÍ: 999999999, -5, 'abc' · NO: 15000, o sin precio
+  if (precioMalo) {
+    return 'El precio tiene que ser un número entre 0 y 9.999.999';
+  }
+
+  // 2. El descuento (si vino): de 0 a 100 (es un porcentaje)
+  const vinoDescuento = body.descuento !== undefined && body.descuento !== null;
+  const descuentoNumero = Number(body.descuento);
+  const descuentoMalo = vinoDescuento && (!Number.isFinite(descuentoNumero) || descuentoNumero < 0 || descuentoNumero > 100);
+  // ¿vino un descuento que no sirve? SÍ: 500, -1 · NO: 10, o sin descuento
+  if (descuentoMalo) {
+    return 'El descuento tiene que ser de 0 a 100';
+  }
+
+  // 3. Los insumos: una lista de hasta 100, cada cantidad mayor a 0 y de hasta 9.999.999
+  const insumos = body.insumos;
+  // ¿no es una lista? SÍ: 'harina', { } · NO: [ … ]
+  if (!Array.isArray(insumos)) {
+    return 'La lista de insumos es inválida';
+  }
+  // ¿son más de 100? SÍ: 101 renglones · NO: 5
+  if (insumos.length > 100) {
+    return 'Una receta admite hasta 100 insumos';
+  }
+  // find devuelve el PRIMER insumo con la cantidad mal (o undefined si están todos bien)
+  const insumoMalo = insumos.find((insumo) => {
+    // ¿el renglón no es un objeto? SÍ: null, 'harina' · NO: { id_insumo: 4, cantidad_necesaria: 300 }
+    if (!insumo || typeof insumo !== 'object') {
+      return true;
+    }
+    const cantidad = Number(insumo.cantidad_necesaria);
+    return !Number.isFinite(cantidad) || cantidad <= 0 || cantidad > CANTIDAD_MAXIMA_INSUMO;   // SÍ: 0, -3, 99999999 · NO: 300
+  });
+  // ¿hay un insumo con la cantidad mal? SÍ: cantidad 0 · NO: todas bien
+  if (insumoMalo !== undefined) {
+    return 'Cada insumo tiene que tener una cantidad mayor a 0 y de hasta 9.999.999';
+  }
+  return null;
+}
+
 app.post('/api/insumos', requireAuth, requireRol(6, 5), async (req, res) => {
-  const { nombre, stock_actual, stock_minimo, unidad_medida, fecha_ingreso, fecha_caducidad, id_categoria_insumo } = req.body;
+  // Se revisan los datos (15/12). Si alguno no sirve: 400 con el mensaje
+  const lectura = leerDatosInsumo(req.body);
+  // ¿hay un dato malo? SÍ: stock -5 · NO: lo que manda la pantalla de Stock
+  if (lectura.error) {
+    return res.status(400).json({ error: lectura.error });
+  }
+  const { fecha_ingreso, fecha_caducidad } = req.body;            // las fechas, igual que antes
 
   const { data, error } = await supabase
     .from('insumos')
     .insert({
-      nombre,
-      stock_actual,
-      stock_minimo,
-      unidad_medida,
+      nombre: lectura.datos.nombre,
+      stock_actual: lectura.datos.stock_actual,
+      stock_minimo: lectura.datos.stock_minimo,
+      unidad_medida: lectura.datos.unidad_medida,
       fecha_ingreso,
       fecha_caducidad,
-      id_categoria_insumo
+      id_categoria_insumo: lectura.datos.id_categoria_insumo
     })
     .select()
     .single();
@@ -2460,21 +2461,24 @@ app.post('/api/insumos', requireAuth, requireRol(6, 5), async (req, res) => {
   res.json({ mensaje: 'Insumo creado correctamente', insumo: data });
 });
 app.put('/api/insumos/:id', requireAuth, requireRol(6, 5), async (req, res) => {
-  const { id } = req.params;
-  const { stock_actual, nombre, stock_minimo, unidad_medida, id_categoria_insumo } = req.body;
+  const id = Number(req.params.id);                               // el número del insumo, de la dirección
+  const idInvalido = !Number.isInteger(id) || id <= 0;
+  // ¿el número no es un entero mayor a 0? SÍ: 'abc', 0 · NO: 7
+  if (idInvalido) {
+    return res.status(400).json({ error: 'ID de insumo inválido' });
+  }
 
-  // Solo se actualizan los campos que llegan en el body
-  const updatePayload = {};
-  if (stock_actual         !== undefined) updatePayload.stock_actual         = stock_actual;
-  if (nombre                !== undefined) updatePayload.nombre               = nombre;
-  if (stock_minimo          !== undefined) updatePayload.stock_minimo         = stock_minimo;
-  if (unidad_medida         !== undefined) updatePayload.unidad_medida        = unidad_medida;
-  if (id_categoria_insumo   !== undefined) updatePayload.id_categoria_insumo  = id_categoria_insumo;
+  // Se revisan los datos (15/12): van los 5, como los manda siempre la pantalla de Stock
+  const lectura = leerDatosInsumo(req.body);
+  // ¿hay un dato malo? SÍ: stock -5 · NO: lo que manda la pantalla de Stock
+  if (lectura.error) {
+    return res.status(400).json({ error: lectura.error });
+  }
 
   try {
     const { data, error } = await supabase
       .from('insumos')
-      .update(updatePayload)
+      .update(lectura.datos)
       .eq('id', id)
       .select()
       .single();
@@ -2537,7 +2541,7 @@ app.get('/api/categorias-insumos', requireAuth, requireRol(6, 5, 1), async (req,
 //     { nombre: 'verduras' } (ya está "Verduras") → 409 'Ya existe la categoría "Verduras"'
 // Mismos roles que crean insumos (6 y 5). Solo AGREGA: las categorías no se borran ni se renombran acá.
 // ─────────────────────────────────────────────────────────────────────────────
-const LARGO_MAXIMO_CATEGORIA_INSUMO = 50;
+const LARGO_MAXIMO_CATEGORIA_INSUMO = 30;
 
 app.post('/api/categorias-insumos', requireAuth, requireRol(6, 5), async (req, res) => {
   // 1. El nombre que mandó la pantalla (si no vino cuerpo, queda vacío y el control de abajo responde 400)
@@ -2551,7 +2555,7 @@ app.post('/api/categorias-insumos', requireAuth, requireRol(6, 5), async (req, r
   if (nombre === '') { // ¿quedó vacío? SÍ: '', '   ', sin nombre · NO: 'Verduras'
     return res.status(400).json({ error: 'Escribí el nombre de la categoría' });
   }
-  if (nombre.length > LARGO_MAXIMO_CATEGORIA_INSUMO) { // ¿pasa de 50 letras? SÍ: 51 · NO: 'Verduras' (8)
+  if (nombre.length > LARGO_MAXIMO_CATEGORIA_INSUMO) { // ¿pasa de 30 letras? SÍ: 31 · NO: 'Verduras' (8)
     return res.status(400).json({ error: `El nombre admite hasta ${LARGO_MAXIMO_CATEGORIA_INSUMO} caracteres` });
   }
 
@@ -2711,6 +2715,13 @@ app.post('/api/recetas', requireAuth, requireRol(6, 5), async (req, res) => {
 
   if (!id_producto || !insumos || insumos.length === 0) {
     return res.status(400).json({ error: 'id_producto e insumos son requeridos' });
+  }
+
+  // (16/12) Precio, descuento y cantidades dentro de sus límites
+  const recetaMala = revisarDatosReceta(req.body);
+  // ¿hay un dato fuera de límite? SÍ: descuento 500 · NO: lo que manda Generar receta
+  if (recetaMala) {
+    return res.status(400).json({ error: recetaMala });
   }
 
   // 1. Actualizar precio y descuento en la tabla productos (si vienen en el body)
@@ -2925,6 +2936,22 @@ app.post('/api/compras', requireAuth, requireRol(...ROLES_COMPRAS), async (req, 
   // Cada id_insumo tiene que ser un número entero (ej: 4, no "abc" ni 4.5)
   if (!items.every(item => Number.isInteger(Number(item.id_insumo)))) {
     return res.status(400).json({ error: 'Hay un insumo inválido' });
+  }
+
+  // (16/12) Límites: el proveedor hasta 50 letras, hasta 200 renglones y cada cantidad hasta 9.999.999
+  const proveedorMalo = revisarLargos(req.body, [['proveedor', 'El proveedor', 50]]);
+  // ¿el proveedor es muy largo (o no es texto)? SÍ: 300 letras · NO: 'Verdulería Juan'
+  if (proveedorMalo) {
+    return res.status(400).json({ error: proveedorMalo });
+  }
+  // ¿son más de 200 renglones? SÍ: 201 · NO: 15
+  if (items.length > 200) {
+    return res.status(400).json({ error: 'Una compra admite hasta 200 insumos' });
+  }
+  const cantidadMuyGrande = items.find(item => Number(item.cantidad) > CANTIDAD_MAXIMA_INSUMO);
+  // ¿hay una cantidad de más de 9.999.999? SÍ: 99999999 · NO: 2 (kg)
+  if (cantidadMuyGrande !== undefined) {
+    return res.status(400).json({ error: 'Cada cantidad puede ser de hasta 9.999.999' });
   }
 
   try {
@@ -3931,33 +3958,27 @@ async function traerTodasLasFilas(tabla, columnas, desdeISO, hastaISO, filtros) 
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GET /api/movimientos → TODO lo que entró y salió, insumos y viandas juntos (pantalla Movimientos de Stock)
-// ENTRADA: ?desde=AAAA-MM-DD y ?hasta=AAAA-MM-DD (opcionales; días de Argentina, los dos incluidos)
-// SALIDA:  la lista de armarMovimientos, del más nuevo al más viejo · 400 si una fecha es inválida, si "desde"
-//          es mayor que "hasta" o si hay demasiados renglones · 500
+// ENTRADA: ?desde=AAAA-MM-DD y ?hasta=AAAA-MM-DD (11/12: OBLIGATORIAS, de hasta 62 días; días de Argentina, los dos incluidos)
+// SALIDA:  la lista de armarMovimientos, del más nuevo al más viejo · 400 si falta una fecha o es inválida, si "desde"
+//          es mayor que "hasta", si son más de 62 días o si hay demasiados renglones · 500
 // Ej: ?desde=2026-10-15&hasta=2026-10-15 → la compra #2 (6 insumos), el "Hecho" de 2 fideos del pedido a cocina #9
 //     (2 viandas · 2 insumos), la venta del pedido #250 (18 viandas), …
 // Solo lee. La pantalla dibuja una fila por movimiento con su Detalle (Ver / Ocultar) y filtra.
 // ─────────────────────────────────────────────────────────────────────────────
 app.get('/api/movimientos', requireAuth, requireRol(6, 5, 1), async (req, res) => {
-  // 1. Las fechas (opcionales): AAAA-MM-DD que existan de verdad (leerFechaPara rechaza 2026-02-30)
-  const vinoDesde = req.query.desde != null && req.query.desde !== '';
-  const vinoHasta = req.query.hasta != null && req.query.hasta !== '';
-  const desde = vinoDesde ? leerFechaPara(req.query.desde) : null;  // null = desde el principio
-  const hasta = vinoHasta ? leerFechaPara(req.query.hasta) : null;  // null = hasta ahora
-  const desdeInvalida = vinoDesde && desde === null;              // vino y no es una fecha de verdad
-  if (desdeInvalida) return res.status(400).json({ error: 'La fecha "desde" es inválida' });
-  const hastaInvalida = vinoHasta && hasta === null;
-  if (hastaInvalida) return res.status(400).json({ error: 'La fecha "hasta" es inválida' });
-  const fechasAlReves = desde && hasta && desde > hasta;          // "AAAA-MM-DD" se compara como texto
-  if (fechasAlReves) return res.status(400).json({ error: 'La fecha "desde" no puede ser mayor que "hasta"' });
-
-  // 2. Las horas: desde las 00:00 de "desde" hasta antes de las 00:00 del día después de "hasta" (en Argentina)
-  const partes = hasta ? hasta.split('-') : null;                 // ej: ['2026', '10', '15']
-  const diaSiguiente = partes                                     // el día después de "hasta" (en Date.UTC los meses van de 0 a 11)
-    ? new Date(Date.UTC(Number(partes[0]), Number(partes[1]) - 1, Number(partes[2]) + 1)).toISOString().slice(0, 10)
-    : null;                                                       // ej: '2026-10-16'
-  const desdeISO = desde ? desde + 'T00:00:00' + OFFSET_ARGENTINA : null;               // ej: '2026-10-15T00:00:00-03:00'
-  const hastaISO = diaSiguiente ? diaSiguiente + 'T00:00:00' + OFFSET_ARGENTINA : null;  // ej: '2026-10-16T00:00:00-03:00'
+  // 1. LEER Y REVISAR las fechas (11/12): las dos OBLIGATORIAS y de hasta 62 días, igual que Compras (leerPeriodo).
+  //    Antes eran opcionales: vacías = TODO, y con un año de datos tardaba 76 segundos en cortar con "elegí menos días".
+  //    leerPeriodo devuelve { error } o las horas { desdeISO, hastaISO } (desde las 00:00 de "desde" hasta antes de
+  //    las 00:00 del día después de "hasta", en Argentina).
+  //    Ej: ?desde=2026-10-15&hasta=2026-10-15 → { desdeISO: '2026-10-15T00:00:00-03:00', hastaISO: '2026-10-16T00:00:00-03:00' }
+  //        sin fechas → 'Las fechas son inválidas' · del 01/09 al 30/11 → 'El período puede tener hasta 62 días'
+  const periodo = leerPeriodo(req.query);
+  // ¿las fechas no sirven? SÍ: vacías, 2026-02-30, al revés o más de 62 días · NO: del 15/10 al 15/11
+  if (periodo.error) {
+    return res.status(400).json({ error: periodo.error });
+  }
+  const desdeISO = periodo.desdeISO;                              // ej: '2026-10-15T00:00:00-03:00'
+  const hastaISO = periodo.hastaISO;                              // ej: '2026-10-16T00:00:00-03:00'
 
   try {
     // 3. Las viandas, con su plato, quién, el cliente (ventas) y el pedido a cocina con quién lo pidió (producción).
@@ -4996,6 +5017,18 @@ app.post('/api/productos/con-receta', requireAuth, requireRol(6, 5), async (req,
     return res.status(400).json({ error: 'Ingresá un precio válido' });
   }
 
+  // (16/12) El nombre hasta 60 letras (hoy el más largo tiene 44), y precio, descuento y cantidades dentro de sus límites
+  const nombrePlatoLargo = nombre.trim().length > 60;
+  // ¿el nombre pasa de 60 letras? SÍ: 100 letras · NO: 'Pollo al horno con papas'
+  if (nombrePlatoLargo) {
+    return res.status(400).json({ error: 'El nombre admite hasta 60 caracteres' });
+  }
+  const platoMalo = revisarDatosReceta(req.body);
+  // ¿hay un dato fuera de límite? SÍ: precio 999999999 · NO: lo que manda Generar receta
+  if (platoMalo) {
+    return res.status(400).json({ error: platoMalo });
+  }
+
   // Antes de crear nada: si viene cocinero, tiene que ser un usuario con rol cocinero
   if (idCocinero) {
     const invalido = await validarCocinero(idCocinero);
@@ -5137,6 +5170,13 @@ app.post('/api/usuarios/crear', requireAuth, requireRol(6, 5), async (req, res) 
     return res.status(400).json({ error: 'Nombre, apellido, nombre de usuario, email, contraseña y rol son requeridos' });
   }
 
+  // (16/12) Ningún texto pasa su largo máximo (LARGOS_USUARIO)
+  const largoMalCrear = revisarLargos(req.body, LARGOS_USUARIO);
+  // ¿algún texto es muy largo? SÍ: un usuario de 40 letras · NO: 'cele'
+  if (largoMalCrear) {
+    return res.status(400).json({ error: largoMalCrear });
+  }
+
   const rolInvalido = await validarAsignacionDeRol(req, Number(id_rol));
   if (rolInvalido) return res.status(rolInvalido.status).json({ error: rolInvalido.error });
 
@@ -5190,6 +5230,13 @@ app.put('/api/usuarios/:id', requireAuth, requireRol(6, 5), async (req, res) => 
 
   if (!nombre || !apellido || !nombre_usuario || !email || !id_rol) {
     return res.status(400).json({ error: 'Nombre, apellido, nombre de usuario, email y rol son requeridos' });
+  }
+
+  // (16/12) Ningún texto pasa su largo máximo (LARGOS_USUARIO)
+  const largoMalEditar = revisarLargos(req.body, LARGOS_USUARIO);
+  // ¿algún texto es muy largo? SÍ: un email de 150 letras · NO: 'cele@mail.com'
+  if (largoMalEditar) {
+    return res.status(400).json({ error: largoMalEditar });
   }
 
   const rolInvalido = await validarAsignacionDeRol(req, Number(id_rol));

@@ -71,4 +71,36 @@ function leerIdPlan(texto) {
   return idInvalido ? null : idPlan;
 }
 
-module.exports = { leerFechaPara, leerPeriodo, leerIdPlan };
+// ─────────────────────────────────────────────────────────────────────────────
+// revisarLargos → revisa que cada texto no pase su largo máximo (16/12). Lo obligatorio lo controla cada ruta.
+// ENTRADA: datos (el body) y reglas, una tabla con un renglón por campo: [campo, nombre para el mensaje, máximo]
+// SALIDA:  el mensaje del PRIMER campo que no cumple, o null si están todos bien
+// Ej: revisarLargos({ nombre: 'x'.repeat(60) }, [['nombre', 'El nombre', 50]]) → 'El nombre admite hasta 50 caracteres'
+//     revisarLargos({ nombre: 'Ana' }, [['nombre', 'El nombre', 50], ['telefono', 'El teléfono', 30]]) → null
+//     (el teléfono no vino: no se mira)
+// Protege: que nadie guarde textos gigantes (llenan la base y rompen las pantallas) ni mande algo que no es texto.
+// ─────────────────────────────────────────────────────────────────────────────
+function revisarLargos(datos, reglas) {
+  // find devuelve el PRIMER renglón que no se cumple (o undefined si están todos bien)
+  const renglonMalo = reglas.find((renglon) => {
+    const valor = datos[renglon[0]];                              // lo que vino en ese campo. Ej: datos['nombre']
+    const noVino = valor === undefined || valor === null || valor === '';
+    // ¿el campo no vino? SÍ: sin teléfono · NO: 'Ana'
+    if (noVino) {
+      return false;                                               // no se mira: lo obligatorio lo revisa la ruta
+    }
+    const noEsTexto = typeof valor !== 'string';
+    // ¿no es un texto? SÍ: 25, { } · NO: 'Ana'
+    if (noEsTexto) {
+      return true;                                                // no cumple
+    }
+    return valor.length > renglon[2];                             // ¿pasa el máximo? SÍ: 60 letras con máximo 50 · NO: 'Ana'
+  });
+  // ¿hubo un renglón que no cumple? SÍ: nombre de 60 letras · NO: todo bien
+  if (renglonMalo) {
+    return renglonMalo[1] + ' admite hasta ' + renglonMalo[2] + ' caracteres';
+  }
+  return null;
+}
+
+module.exports = { leerFechaPara, leerPeriodo, leerIdPlan, revisarLargos };
