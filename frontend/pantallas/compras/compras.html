@@ -63,8 +63,6 @@
         </select>
       </div>
 
-      <p class="ayuda-repetir"><b>Para repetir, comprá</b> = lo que gastaste en <span id="ayudaPeriodo">la semana</span> menos lo que tenés hoy.</p>
-
       <!-- La tarjeta: la tabla y, abajo, cuántos insumos son y el botón de imprimir -->
       <div class="tarjeta-compras">
         <!-- Si la tabla no entra, se mueve de costado solo adentro de la tarjeta -->
@@ -76,14 +74,13 @@
                 <th class="celda-numero">Compré</th>
                 <th class="celda-numero">Gasté</th>
                 <th class="celda-numero">Hoy tenés</th>
-                <th class="celda-numero">Para repetir, comprá</th>
                 <th aria-label="Acción"></th>
               </tr>
             </thead>
             <!-- El JS llena el tbody: una fila por insumo con compras o gastos en el período -->
             <tbody id="cuerpoResumen">
               <tr class="fila-sin-datos">
-                <td colspan="6">Cargando...</td>
+                <td colspan="5">Cargando...</td>
               </tr>
             </tbody>
           </table>
@@ -94,7 +91,7 @@
           <span id="contadorResumen"></span>
           <!-- (05/11) Los botones de página ‹ 1 2 3 › (los pone crearPaginacion, de paginacion.js; sin filas no se ven, con una sola página queda "‹ 1 ›") -->
           <div id="paginacionCompras" class="paginacion"></div>
-          <button type="button" id="botonImprimirLista" class="boton-imprimir-lista">Imprimir lista de compras</button>
+          <button type="button" id="botonImprimirLista" class="boton-imprimir-lista">Imprimir lo que compré</button>
         </div>
       </div>
       <!-- cierra tarjeta-compras -->

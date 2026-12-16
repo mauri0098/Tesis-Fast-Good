@@ -757,11 +757,32 @@ table.tabla-pedidos .col-costo {
     white-space: nowrap;
 }
 
-/* (24/10) Un plato que sale de la heladera: "de la heladera" a la derecha, chiquito y en gris */
-.plato-heladera {
+/* (16/12) Arriba de los combos, una sola línea: "Entrega 16/12 · Producción 15/12" (antes eran 4 cajitas) */
+.fechas-detalle {
+    display: flex;
+    flex-wrap: wrap;                 /* en el celu, si no entra, baja a otra línea */
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 14px;
+    font-size: 14px;
     color: var(--texto-apagado);
-    font-size: 13px;
-    white-space: nowrap;
+}
+
+.fechas-detalle strong {
+    color: inherit;
+    font-weight: 700;
+}
+
+/* El puntito entre las dos fechas */
+.separador-fechas {
+    opacity: 0.6;
+}
+
+/* (16/12) Al lado de "Total": "· 20 viandas", más chico y en gris */
+.viandas-total {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--texto-apagado);
 }
 
 /* Un plato personalizado: "⚠ sin sal" a la derecha, en naranja oscuro */

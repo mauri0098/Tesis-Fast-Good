@@ -234,15 +234,7 @@
 }
 
 
-/* ── 3. FRANJA DE AYUDA: qué quiere decir "Para repetir, comprá" ── */
-.ayuda-repetir {
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border-radius: var(--radio-tarjeta);
-  background: var(--verde-suave);
-  color: var(--verde-hondo);
-  font-size: 13px;
-}
+/* ── 3. (16/12) Se sacó la franja de ayuda de "Para repetir, comprá" (y esa columna) ── */
 
 
 /* ── 4. TABLA: una tarjeta con la tabla y el pie adentro ── */
@@ -262,7 +254,7 @@
    El alto de las filas, la letra y el aire de las celdas son los de todas las tablas del panel (global.css, sección 8) */
 .tabla-compras {
   width: 100%;
-  min-width: 900px;
+  min-width: 640px;                  /* 16/12: era 900 (tenía una columna más) */
   border-collapse: collapse;
   table-layout: fixed;
   background: var(--blanco);
@@ -272,12 +264,12 @@
   white-space: nowrap;
 }
 
-.tabla-compras thead th:nth-child(1) { width: 31%; }  /* Insumo (el nombre, su categoría y el aviso) */
-.tabla-compras thead th:nth-child(2) { width: 10%; }  /* Compré */
-.tabla-compras thead th:nth-child(3) { width: 10%; }  /* Gasté */
-.tabla-compras thead th:nth-child(4) { width: 11%; }  /* Hoy tenés */
-.tabla-compras thead th:nth-child(5) { width: 20%; }  /* Para repetir, comprá */
-.tabla-compras thead th:nth-child(6) { width: 18%; }  /* El botón "En qué se gastó" */
+/* (16/12) Sin la columna "Para repetir": 5 columnas */
+.tabla-compras thead th:nth-child(1) { width: 46%; }  /* Insumo (el nombre, su categoría y el aviso) */
+.tabla-compras thead th:nth-child(2) { width: 15%; }  /* Compré */
+.tabla-compras thead th:nth-child(3) { width: 15%; }  /* Gasté */
+.tabla-compras thead th:nth-child(4) { width: 16%; }  /* Hoy tenés */
+.tabla-compras thead th:nth-child(5) { width: 8%; }   /* La flechita "En qué se gastó" */
 
 /* La línea verde de 4 px a la izquierda de cada fila, como en Movimientos de Stock */
 .fila-resumen td:first-child {
@@ -331,25 +323,6 @@
   font-weight: 500;
 }
 
-/* Para repetir: la pastilla verde con lo que hay que comprar, o "Te alcanza" en gris */
-.pastilla-comprar {
-  display: inline-flex;
-  align-items: center;
-  height: var(--alto-pastilla-estado);
-  padding: 0 10px;
-  border-radius: var(--radio-pastilla);
-  background: var(--verde-suave);
-  color: var(--verde-texto);
-  font-size: var(--letra-pastilla-estado);
-  font-weight: 700;
-}
-
-.texto-te-alcanza {
-  color: var(--texto-apagado);
-  font-size: var(--letra-celdas-tabla);
-  font-weight: 600;
-}
-
 /* El botón "En qué se gastó ›", a la derecha: el alto y la letra son los de los botones de todas las tablas.
    El "Detalle ›" del panel Compras hechas es igual */
 .tabla-compras .celda-accion {
@@ -377,6 +350,22 @@
 .boton-detalle-compra:hover {
   border-color: var(--borde-casillero);
   background: var(--fondo-cantidad);
+}
+
+/* (16/12) En la tabla, "En qué se gastó" es solo una flechita redonda y gris (al pasar el mouse dice qué hace) */
+.boton-gastos--flecha {
+  justify-content: center;
+  width: var(--alto-boton-tabla);
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--texto-apagado);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.boton-gastos--flecha:hover {
+  color: var(--verde-texto);
 }
 
 /* Renglón "Cargando..." o "No hay compras ni gastos": centrado y gris */
@@ -1360,5 +1349,77 @@
 
   .buscador-insumo {
     flex: none;
+  }
+}
+
+/* (16/12) CELULAR: cada insumo es una tarjetita, sin correr la tabla de costado.
+   Arriba el nombre (y la flechita a la derecha); abajo los 3 números, cada uno con su título chiquito:
+     Harina                          ›
+     Almacén
+     COMPRÉ    GASTÉ     HOY TENÉS
+     2 kg      1,4 kg    600 g
+   Solo cambia cómo se ve: la tabla y sus filas son las mismas (las arma compras.js). */
+@media (max-width: 600px) {
+  .tabla-compras {
+    min-width: 0;
+    table-layout: auto;
+  }
+
+  /* Los títulos de arriba no se ven: cada número lleva el suyo (abajo, con ::before) */
+  .tabla-compras thead {
+    display: none;
+  }
+
+  /* La fila pasa a ser una grilla: 3 columnas iguales para los números y una angosta para la flechita */
+  .tabla-compras tbody .fila-resumen {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr auto;
+    gap: 6px 8px;
+    padding: 12px 12px 12px 16px;
+    box-shadow: inset 4px 0 0 var(--verde-principal);   /* la línea verde de la izquierda, ahora en la fila */
+    border-bottom: 1px solid var(--borde-gris);
+  }
+
+  .tabla-compras tbody .fila-resumen td {
+    display: block;
+    padding: 0;
+    border: 0;
+    height: auto;
+    text-align: left;
+  }
+
+  /* El nombre ocupa las 3 columnas de los números; la línea verde ya la tiene la fila */
+  .tabla-compras tbody .fila-resumen td:first-child {
+    grid-column: 1 / 4;
+    box-shadow: none;
+  }
+
+  /* La flechita, a la derecha del nombre, a la altura de toda la tarjeta */
+  .tabla-compras tbody .fila-resumen .celda-accion {
+    grid-column: 4;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+
+  /* El título chiquito arriba de cada número */
+  .tabla-compras tbody .fila-resumen td:nth-child(2)::before,
+  .tabla-compras tbody .fila-resumen td:nth-child(3)::before,
+  .tabla-compras tbody .fila-resumen td:nth-child(4)::before {
+    display: block;
+    margin-bottom: 2px;
+    color: var(--texto-apagado);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .tabla-compras tbody .fila-resumen td:nth-child(2)::before { content: "Compré"; }
+  .tabla-compras tbody .fila-resumen td:nth-child(3)::before { content: "Gasté"; }
+  .tabla-compras tbody .fila-resumen td:nth-child(4)::before { content: "Hoy tenés"; }
+
+  /* El renglón "Cargando..." o "No hay compras": a lo ancho */
+  .tabla-compras .fila-sin-datos td {
+    display: block;
   }
 }

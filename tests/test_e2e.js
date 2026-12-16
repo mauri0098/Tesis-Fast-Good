@@ -309,14 +309,20 @@ async function testPedidoCompleto(productoId) {
     tipo_entrega: 'Delivery'
   };
 
+  // (16/12) La ruta vieja POST /api/pedidos (platos sueltos, sin combo) se SACÓ el 11/12: ahora tiene que dar 404.
+  // El recorrido completo de un pedido (crear, confirmar, armar, entregar, cobrar, anular) lo prueba
+  // tests/test_completo.js con pedidos de combos, que es como se vende hoy.
   const r1 = await post('/api/pedidos', pedidoBody);
-  if (r1.status === 200 && r1.data?.pedido?.id) {
-    ok('POST /api/pedidos (crear pedido)', `pedido_id=${r1.data.pedido.id}`);
-    cleanupIds.pedidos.push(r1.data.pedido.id);
+  // ¿la ruta vieja ya no existe? SÍ: 404 · NO: respondió otra cosa (alguien la volvió a poner)
+  if (r1.status === 404) {
+    ok('POST /api/pedidos ya no existe (404)', 'los pedidos se prueban en test_completo.js');
   } else {
-    fail('POST /api/pedidos', `status=${r1.status} err=${JSON.stringify(r1.data)}`);
-    return;
+    fail('POST /api/pedidos tendría que dar 404', `status=${r1.status}`);
   }
+  if (r1.status !== 200 || !r1.data?.pedido?.id) {
+    return;                                                       // sin pedido creado, el resto del paso 6 no se puede hacer
+  }
+  cleanupIds.pedidos.push(r1.data.pedido.id);
 
   const pedidoId = r1.data.pedido.id;
 

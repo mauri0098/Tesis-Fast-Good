@@ -920,10 +920,11 @@ function pintarEstado(select, estadoId) {
 // abrirDetalles → la ventana "Detalles": un recuadro por combo con su precio y sus platos, los platos sueltos y el total
 // ENTRADA: pedidoId
 // SALIDA:  nada (llena la ventana y la abre)
-// Ej: #250 → arriba "Realizado el 15/10/2026 · 18:40" y "Pedido #250"; 3 cajitas "ENTREGA 19/10 · ENVÍO Delivery ·
-//     VIANDAS 10"; un recuadro "PRUEBA Mantenimiento x10  $ 137.000" con "8 fideos  de la heladera" y
-//     "2 fideos  ⚠ sin sal"; abajo "Total  $ 137.000"
-// 24/10 (más simple): se suman las 3 cajitas; cada plato que no es personalizado dice "de la heladera" a la derecha.
+// Ej: #250 → arriba "Realizado el 15/10/2026 · 18:40", "Pedido #250" y "Entrega 19/10 · Producción 18/10";
+//     un recuadro "PRUEBA Mantenimiento x10  $ 137.000" con "8 fideos" y "2 fideos  ⚠ sin sal";
+//     abajo "Total · 10 viandas  $ 137.000"
+// 16/12 (más simple): las 4 cajitas pasaron a una línea (sin Envío), las viandas van con el Total
+// y solo se marca lo personalizado (se sacó "de la heladera").
 // Sin dirección, teléfono ni observaciones. 26/10: se sacó también el renglón del cliente y su mail.
 // Los platos de un combo van sin precio (el que se cobra es el del combo). Los pedidos viejos (platos sueltos),
 // con su precio unitario.
@@ -938,26 +939,24 @@ function abrirDetalles(pedidoId) {
   const realizado = pedido.fecha_pedido ? fechaHoraDDMMAAAA(fechaDeTimestamp(pedido.fecha_pedido)).replace(' ', ' · ') : '—';
   document.getElementById('modalFechaPedido').textContent = realizado;
 
-  // 2. (24/10) Arriba: las cajitas: Entrega · (30/11) Producción · Envío · Viandas (26/10: sin el renglón del cliente y su mail)
+  // 2. Arriba, una sola línea: "Entrega 16/12 · Producción 15/12".
+  //    (16/12, más simple) Antes eran 4 cajitas: se sacó Envío, y las viandas pasaron abajo, al lado del Total (paso 7).
   const entrega = pedido.fecha_entrega ? fechaDDMMAAAA(parseFechaLocal(pedido.fecha_entrega)).slice(0, 5) : '—';   // ej: "28/10"
   let produccion = '—';
   // ¿tiene fecha de entrega? SÍ: entrega 03/12 → se produce el 02/12 · NO: (pedidos viejos) "—"
   if (pedido.fecha_entrega) {
     produccion = fechaDDMMAAAA(diaDeProduccion(parseFechaLocal(pedido.fecha_entrega))).slice(0, 5);
   }
-  const envio = ENVIO_PEDIDO[pedido.tipo_entrega];                 // { texto: 'Delivery', … }, o undefined (pedidos viejos)
-  const textoEnvio = envio ? envio.texto : '—';
   let totalViandas = 0;                                            // la suma de las cantidades de los platos
   (pedido.pedido_detalles || []).forEach(detalle => {
     totalViandas = totalViandas + (Number(detalle.cantidad) || 0);
   });
   const htmlArriba = `
-    <div class="cajitas-detalle">
-      <div class="cajita-detalle"><span class="nombre-cajita">Entrega</span><span class="valor-cajita">${escHtml(entrega)}</span></div>
-      <div class="cajita-detalle"><span class="nombre-cajita">Producción</span><span class="valor-cajita">${escHtml(produccion)}</span></div>
-      <div class="cajita-detalle"><span class="nombre-cajita">Envío</span><span class="valor-cajita">${escHtml(textoEnvio)}</span></div>
-      <div class="cajita-detalle"><span class="nombre-cajita">Viandas</span><span class="valor-cajita">${escHtml(totalViandas)}</span></div>
-    </div>`;
+    <p class="fechas-detalle">
+      <span>Entrega <strong>${escHtml(entrega)}</strong></span>
+      <span class="separador-fechas" aria-hidden="true">·</span>
+      <span>Producción <strong>${escHtml(produccion)}</strong></span>
+    </p>`;
 
   // 3. Sin platos: un renglón que lo dice (debajo del cliente y las cajitas)
   const cuerpoTabla = document.getElementById('modalDetallesBody');  // donde van los recuadros
@@ -985,9 +984,8 @@ function abrirDetalles(pedidoId) {
       return;                                                      // (return = este plato ya está: seguir con el siguiente)
     }
     const tieneTexto = detalle.personalizado && detalle.observaciones_plato;  // ...de un combo, ¿es personalizado?
-    // 24/10: el que no es personalizado sale de la heladera: lo dice en gris a la derecha
+    // (16/12, más simple) Solo se marca lo personalizado ("⚠ sin sal"); lo de la heladera va sin nada al lado
     let marcaPersonalizado = '';
-    if (!detalle.personalizado) marcaPersonalizado = '<span class="plato-heladera">de la heladera</span>';
     if (tieneTexto) marcaPersonalizado = '<span class="plato-personalizado">⚠ ' + escHtml(detalle.observaciones_plato) + '</span>';  // el texto lo escribió el cliente: escHtml
     filasPorCombo[detalle.id_pedido_combo] = (filasPorCombo[detalle.id_pedido_combo] || '') + `
       <div class="linea-plato">
@@ -998,7 +996,7 @@ function abrirDetalles(pedidoId) {
   // 5. Cada combo comprado (en el orden en que se guardó): un recuadro con su nombre y precio, y adentro sus platos
   const combos = (pedido.pedido_combos || []).slice();             // slice = una copia (para ordenar sin tocar el pedido)
   combos.sort((a, b) => a.id - b.id);                              // por número, de menor a mayor
-  let html = htmlArriba;                                           // arriba, el cliente y las 3 cajitas (paso 2)
+  let html = htmlArriba;                                           // arriba, la línea de las fechas (paso 2)
   combos.forEach(combo => {                                        // por cada combo...
     const nombreCombo = combo.combos?.nombre || 'Combo';
     html += `
@@ -1021,10 +1019,15 @@ function abrirDetalles(pedidoId) {
       </div>`;
   }
 
-  // 7. El total del pedido, abajo de todo
+  // 7. El total del pedido, abajo de todo, con cuántas viandas son (16/12). Ej: "Total · 20 viandas   $ 300.000"
+  let palabraViandas = 'viandas';
+  // ¿es una sola? SÍ: "1 vianda" · NO: "20 viandas"
+  if (totalViandas === 1) {
+    palabraViandas = 'vianda';
+  }
   html += `
     <div class="total-detalle">
-      <span>Total</span>
+      <span>Total <span class="viandas-total">· ${escHtml(totalViandas)} ${palabraViandas}</span></span>
       <span>${escHtml(formatearPrecio(pedido.total))}</span>
     </div>`;
 

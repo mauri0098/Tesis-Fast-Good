@@ -26,7 +26,7 @@
 //    Página 2, 3…              → paginacion.js (no pasa por este archivo)
 //    En qué se gastó ›         → abrirGastosInsumo (línea 546) → GET /api/compras/gastos/:id
 //    Compras hechas            → abre el panel (ya lo dibujó ③) · Detalle › → abrirDetalleMovimiento (stockCompartido.js)
-//    Imprimir lista de compras → imprimirListaCompras (línea 714)
+//    Imprimir lo que compré    → imprimirListaCompras (línea 714)
 //    Guardar una compra        → registrarCompra.js llama a cargarCompras(true) (queda en la misma página)
 //    Escape / X / tocar afuera → cierra los paneles
 // ⑧ Volvés a la pestaña → visibilitychange (línea 870) → cargarCompras(true)
@@ -38,9 +38,9 @@
 //   renderizarResumen       → dibuja la tabla (de a 20 por página, con crearPaginacion) y el pie
 //   renderizarComprasHechas → dibuja el panel "Compras hechas", con el botón Detalle de cada compra
 //   abrirGastosInsumo       → abre el panel "En qué se gastó" de un insumo y lo llena (GET /api/compras/gastos/:idInsumo)
-//   imprimirListaCompras    → arma la hoja con lo que hay que comprar y abre la impresión
+//   imprimirListaCompras    → arma la hoja con lo que compraste en el período y abre la impresión (16/12)
 //
-// Las cuentas (Compré, Gasté, Para repetir, los totales) las hace SIEMPRE el servidor: acá solo se muestran.
+// Las cuentas (Compré, Gasté, Hoy tenés, los totales) las hace SIEMPRE el servidor: acá solo se muestran.
 // Todo texto que viene de la base pasa por escHtml antes de ir al innerHTML.
 // ============================================================================
 
@@ -50,14 +50,13 @@ const botonMes = document.getElementById("botonMes");                           
 const botonPeriodoAnterior = document.getElementById("botonPeriodoAnterior");   // "‹"
 const botonPeriodoSiguiente = document.getElementById("botonPeriodoSiguiente"); // "›"
 const textoPeriodo = document.getElementById("textoPeriodo");                   // "02/11 al 08/11"
-const ayudaPeriodo = document.getElementById("ayudaPeriodo");                   // "la semana", en la franja verde
 const buscadorInsumo = document.getElementById("buscadorInsumo");               // "Buscar insumo"
 const filtroCategoria = document.getElementById("filtroCategoria");             // "Todas las categorías"
 const cuerpoResumen = document.getElementById("cuerpoResumen");                 // las filas de la tabla
 const contadorResumen = document.getElementById("contadorResumen");             // "8 insumos con compras o gastos en la semana"
 const paginacionCompras = document.getElementById("paginacionCompras");         // (05/11) los botones ‹ 1 2 3 › de la tabla
 const botonComprasHechas = document.getElementById("botonComprasHechas");       // "Compras hechas", arriba
-const botonImprimirLista = document.getElementById("botonImprimirLista");       // "Imprimir lista de compras", abajo
+const botonImprimirLista = document.getElementById("botonImprimirLista");       // "Imprimir lo que compré", abajo
 const hojaListaCompras = document.getElementById("hojaListaCompras");           // la hoja que sale al imprimir
 
 // El panel "Compras hechas"
@@ -110,7 +109,7 @@ let periodoHasta = "";        // el último día, 'AAAA-MM-DD'. Ej: '2026-11-08'
 let filasResumen = [];
 let errorResumen = "";        // el problema de la última vez que se pidieron ("" = ninguno)
 let numeroDeCarga = 0;        // cuántas veces se pidieron: sirve para ignorar una respuesta que llega tarde (ver cargarCompras)
-let filasParaComprar = [];    // las filas que se ven y hay que comprar (activas, sin "Te alcanza"): las imprime imprimirListaCompras
+let filasParaComprar = [];    // (16/12) las filas que se ven y que tienen algo comprado en el período: las imprime imprimirListaCompras
 let errorComprasHechas = "";  // el problema de la última vez que se pidieron las compras del panel ("" = ninguno)
 let numeroDeGastos = 0;       // cuántas veces se abrió "En qué se gastó": sirve para ignorar una respuesta que llega tarde
 let paginacionResumen = null; // (05/11) lo que devuelve crearPaginacion: sirve para saber en qué página está la tabla
@@ -157,7 +156,6 @@ function elegirPeriodo(modo, dia) {
   // 4. Se escribe en la pantalla. fechaDDMMAAAA ← viene de fechas.js: un Date → "02/11/2026".
   //    slice(0, 5) deja el día y el mes. Ej: "02/11/2026" → "02/11"
   textoPeriodo.textContent = fechaDDMMAAAA(primerDia).slice(0, 5) + " al " + fechaDDMMAAAA(ultimoDia).slice(0, 5);
-  ayudaPeriodo.textContent = NOMBRE_PERIODO[modo];
   subtituloComprasHechas.textContent = "Del " + textoPeriodo.textContent + " · también figuran en Movimientos de Stock";
 
   // 5. Se marca el botón elegido: primero se desmarcan los dos y después se marca uno
@@ -262,7 +260,7 @@ async function cargarCompras(mantenerPagina) {
 //          sin nada = página 1 (el buscador y la categoría). Además lee el buscador y la categoría
 // SALIDA:  nada (dibuja las filas que pasan y guarda en filasParaComprar las que se imprimen). No le pide nada al servidor.
 // Ej: buscar "CARN" → Carne picada · categoría Almacén → Harina, Huevo y Aceite · las dos juntas → las que cumplen las dos
-//     Si todas las que se ven dicen "Te alcanza" (o están desactivadas), "Imprimir lista de compras" queda apagado.
+//     (16/12) Si en las que se ven no se compró nada, "Imprimir lo que compré" queda apagado.
 // La llaman cargarCompras, el buscador y el filtro de categoría. Llama a renderizarResumen.
 // ─────────────────────────────────────────────────────────────────────────────
 function filtrarResumen(mantenerPagina) {
@@ -276,12 +274,12 @@ function filtrarResumen(mantenerPagina) {
     return coincideTexto && coincideCategoria;
   });
 
-  // Las que se imprimen: de las que se ven, las activas con algo para comprar. Ej: Carne (7 kg) sí · Harina ("Te alcanza") no
+  // (16/12) Las que se imprimen: de las que se ven, las que tienen algo comprado. Ej: Carne (compré 20 kg) sí · Sal (solo gastos) no
   filasParaComprar = visibles.filter((fila) => {
-    const hayQueComprar = fila.activo === true && fila.comprar > 0;
-    return hayQueComprar;
+    const compreAlgo = fila.compre > 0;
+    return compreAlgo;
   });
-  botonImprimirLista.disabled = filasParaComprar.length === 0;     // sin nada para comprar, apagado
+  botonImprimirLista.disabled = filasParaComprar.length === 0;     // sin nada comprado, apagado
 
   renderizarResumen(visibles, mantenerPagina);
 }
@@ -292,10 +290,10 @@ function filtrarResumen(mantenerPagina) {
 // ENTRADA: filas (las que pasaron los filtros, ya calculadas por el servidor, en g, ml o u) y mantenerPagina
 // SALIDA:  nada. Sin filas, un renglón que dice por qué.
 // Ej: { nombre: 'Carne', categoria: 'Carnicería', unidad: 'g', compre: 20000, gaste: 15000, hoy_tenes: 8000, comprar: 7000 }
-//     → "Carne / Carnicería · + 20 kg · − 15 kg · 8 kg · [7 kg] · En qué se gastó ›"
+//     → "Carne / Carnicería · 20 kg · 15 kg · 8 kg · ›"  (16/12: sin "Para repetir")
 //     { …, compre: 4000, gaste: 4500, gasto_de_mas: 500 } → abajo del nombre, en naranja: "Gastaste 500 g más de lo que compraste"
-//     { …, te_alcanza: true } → "Te alcanza" · { …, activo: false } → "Desactivado" abajo del nombre y "—" en vez de la cantidad a comprar
-// "En qué se gastó ›" abre el panel de ese insumo (abrirGastosInsumo).
+//     { …, activo: false } → "Desactivado" abajo del nombre
+// La flechita "›" (En qué se gastó) abre el panel de ese insumo (abrirGastosInsumo).
 // (05/11) De a 20 por página (crearPaginacion). mantenerPagina: true = en la página donde estaba;
 //         si esa página ya no existe (estaba en la 4 y ahora hay 3), crearPaginacion la deja en la última
 // La llama filtrarResumen. Lo que viene de la base pasa por escHtml.
@@ -318,7 +316,7 @@ function renderizarResumen(filas, mantenerPagina) {
   // ¿no hay nada para mostrar? SÍ: ninguna fila · NO: hay al menos una
   if (filas.length === 0) {
     // escHtml ← viene de escape.js: convierte < > " & en texto, para que nada de la base se tome como HTML
-    cuerpoResumen.innerHTML = '<tr class="' + claseVacio + '"><td colspan="6">' + escHtml(textoVacio) + "</td></tr>";
+    cuerpoResumen.innerHTML = '<tr class="' + claseVacio + '"><td colspan="5">' + escHtml(textoVacio) + "</td></tr>";
     contadorResumen.textContent = "";
     paginacionCompras.innerHTML = "";                              // sin filas, sin botones de página
     return;
@@ -357,25 +355,18 @@ function renderizarResumen(filas, mantenerPagina) {
       const partesGaste = escHtml(mostrarCantidad(fila.gaste, fila.unidad)).split(" ");
       const partesHoy = escHtml(mostrarCantidad(fila.hoy_tenes, fila.unidad)).split(" ");
 
-      // Compré y Gasté. Sin compras o sin gastos, una rayita en vez de "+ 0 g"
+      // Compré y Gasté (16/12: sin "+" ni "−", el color ya lo dice). Sin compras o sin gastos, una rayita en vez de "0 g"
       let htmlCompre = '<span class="sin-cantidad">—</span>';
       // ¿compró algo en el período? SÍ: 20 kg · NO: 0
       if (fila.compre > 0) {
-        htmlCompre = "+ " + partesCompre[0] + ' <small class="unidad-cantidad">' + partesCompre[1] + "</small>";
+        htmlCompre = partesCompre[0] + ' <small class="unidad-cantidad">' + partesCompre[1] + "</small>";
       }
       let htmlGaste = '<span class="sin-cantidad">—</span>';
       // ¿gastó algo en el período? SÍ: 15 kg · NO: 0
       if (fila.gaste > 0) {
-        htmlGaste = "− " + partesGaste[0] + ' <small class="unidad-cantidad">' + partesGaste[1] + "</small>";
+        htmlGaste = partesGaste[0] + ' <small class="unidad-cantidad">' + partesGaste[1] + "</small>";
       }
       const htmlHoy = partesHoy[0] + ' <small class="unidad-cantidad">' + partesHoy[1] + "</small>";
-
-      // Para repetir: la pastilla con lo que hay que comprar, o "Te alcanza"
-      let htmlComprar = '<span class="pastilla-comprar">' + escHtml(mostrarCantidad(fila.comprar, fila.unidad)) + "</span>";
-      // ¿ya alcanza con lo que hay? SÍ: gasté 5 kg y tengo 8 kg · NO: gasté 15 kg y tengo 8 kg
-      if (fila.te_alcanza) {
-        htmlComprar = '<span class="texto-te-alcanza">Te alcanza</span>';
-      }
 
       // Abajo del nombre: la categoría y si está desactivado, unidos con " · ". Se van guardando en una lista.
       // Ej: categoría "Almacén" y desactivado → ["Almacén", "Desactivado"] → "Almacén · Desactivado"
@@ -386,12 +377,11 @@ function renderizarResumen(filas, mantenerPagina) {
         partesAbajo.push(fila.categoria);
       }
 
-      // Un insumo desactivado se ve, pero no se puede comprar: no se sugiere comprarlo
+      // Un insumo desactivado se ve, con "Desactivado" abajo del nombre
       const desactivado = fila.activo !== true;
       // ¿está desactivado? SÍ: activo false · NO: activo true
       if (desactivado) {
         partesAbajo.push("Desactivado");
-        htmlComprar = '<span class="sin-cantidad">—</span>';
       }
       const textoAbajo = partesAbajo.join(" · ");                  // join une la lista. Ej: ["Almacén", "Desactivado"] → "Almacén · Desactivado"
 
@@ -414,11 +404,10 @@ function renderizarResumen(filas, mantenerPagina) {
         <td class="celda-numero cantidad-comprada">${htmlCompre}</td>
         <td class="celda-numero cantidad-gastada">${htmlGaste}</td>
         <td class="celda-numero">${htmlHoy}</td>
-        <td class="celda-numero">${htmlComprar}</td>
-        <td class="celda-accion"><button type="button" class="boton-gastos">En qué se gastó ›</button></td>
+        <td class="celda-accion"><button type="button" class="boton-gastos boton-gastos--flecha" title="En qué se gastó" aria-label="En qué se gastó ${nombre}">›</button></td>
       `;
 
-      // "En qué se gastó ›" abre el panel de este insumo
+      // La flechita "›" (En qué se gastó) abre el panel de este insumo
       tr.querySelector(".boton-gastos").addEventListener("click", () => {
         abrirGastosInsumo(fila.id_insumo, fila.nombre);
       });
@@ -702,31 +691,31 @@ async function abrirGastosInsumo(idInsumo, nombre) {
 
 
 // ─────────────────────────────────────────────────────────────────────────────
-// imprimirListaCompras → arma la hoja con lo que hay que comprar y abre la impresión del navegador
-// ENTRADA: nada (usa filasParaComprar: las filas que se ven con los filtros, activas y sin "Te alcanza")
+// imprimirListaCompras → arma la hoja con lo que compraste en el período y abre la impresión del navegador (16/12)
+// ENTRADA: nada (usa filasParaComprar: las filas que se ven con los filtros y que tienen algo comprado)
 // SALIDA:  nada. Llena #hojaListaCompras (en la pantalla no se ve) y abre la impresión: el CSS de impresión
 //          (compras.css, parte 6) deja en la hoja solo la lista
-// Ej: semana del 02/11 al 08/11, categoría Carnicería → "Lista de compras"
-//     / "Del 02/11 al 08/11 · lo que gastaste en la semana menos lo que tenés hoy"
-//     / Carne picada · 7 kg / Pechuga de pollo · 11 kg / "2 insumos"
-// La llama el botón "Imprimir lista de compras" (apagado si no hay nada para comprar).
+// Ej: semana del 02/11 al 08/11, categoría Carnicería → "Lo que compré"
+//     / "Del 02/11 al 08/11 · para volver a comprar lo mismo"
+//     / Carne picada · 20 kg / Pechuga de pollo · 11 kg / "2 insumos"
+// La llama el botón "Imprimir lo que compré" (apagado si en el período no se compró nada).
 // ─────────────────────────────────────────────────────────────────────────────
 function imprimirListaCompras() {
-  // ¿no hay nada para comprar? SÍ: todo dice "Te alcanza" (el botón ya está apagado: esto es por las dudas) · NO: hay al menos uno
+  // ¿no se compró nada? SÍ: solo hubo gastos (el botón ya está apagado: esto es por las dudas) · NO: hay al menos uno
   if (filasParaComprar.length === 0) {
     return;
   }
 
-  // 1. Un renglón por insumo: su nombre y cuánto comprar, sumados en un solo texto
+  // 1. Un renglón por insumo: su nombre y cuánto se compró, sumados en un solo texto
   let htmlRenglones = "";
   filasParaComprar.forEach((fila) => {
     const nombre = escHtml(fila.nombre);
-    const comprar = escHtml(mostrarCantidad(fila.comprar, fila.unidad));
-    htmlRenglones = htmlRenglones + '<tr><td>' + nombre + '</td><td class="celda-comprar">' + comprar + "</td></tr>";
+    const compre = escHtml(mostrarCantidad(fila.compre, fila.unidad));
+    htmlRenglones = htmlRenglones + '<tr><td>' + nombre + '</td><td class="celda-comprar">' + compre + "</td></tr>";
   });
 
   // 2. Arriba, el período, y abajo, cuántos son (el período es texto de esta pantalla, pero pasa igual por escHtml)
-  const periodo = escHtml("Del " + textoPeriodo.textContent + " · lo que gastaste en " + NOMBRE_PERIODO[modoPeriodo] + " menos lo que tenés hoy");
+  const periodo = escHtml("Del " + textoPeriodo.textContent + " · para volver a comprar lo mismo");
   let textoPie = filasParaComprar.length + " insumos";
   // ¿es uno solo? SÍ: "1 insumo" · NO: "2 insumos"
   if (filasParaComprar.length === 1) {
@@ -735,10 +724,10 @@ function imprimirListaCompras() {
 
   // 3. Se llena la hoja y se abre la impresión (con su vista previa)
   hojaListaCompras.innerHTML = `
-    <h1 class="titulo-lista-compras">Lista de compras</h1>
+    <h1 class="titulo-lista-compras">Lo que compré</h1>
     <p class="periodo-lista-compras">${periodo}</p>
     <table class="tabla-lista-compras">
-      <thead><tr><th>Insumo</th><th class="celda-comprar">Comprá</th></tr></thead>
+      <thead><tr><th>Insumo</th><th class="celda-comprar">Compré</th></tr></thead>
       <tbody>${htmlRenglones}</tbody>
     </table>
     <p class="pie-lista-compras">${textoPie}</p>
@@ -789,7 +778,7 @@ filtroCategoria.addEventListener("change", () => {
   filtrarResumen();
 });
 
-// "Imprimir lista de compras"
+// "Imprimir lo que compré"
 botonImprimirLista.addEventListener("click", imprimirListaCompras);
 
 // "Compras hechas" abre su panel: ya está dibujado (lo llena cargarCompras)
